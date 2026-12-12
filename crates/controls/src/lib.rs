@@ -470,7 +470,7 @@ mod game {
         diag_at: u64,
         /// Zoomed-aim slow-down from the field of view (set by the slow tick, which has the game).
         zoom: f32,
-        /// The per-frame step runs from the game's pad update.
+        /// The per-frame step runs from the game (its input update, or its pad update).
         frame_driven: bool,
         frame_steps: u32,
         last_frame_step: u64,
@@ -526,7 +526,7 @@ mod game {
 
     // --- The state, shared by the per-frame step and the slow work ----------------------------
 
-    /// The state, behind a try-lock: the per-frame step (from the game's pad update, see
+    /// The state, behind a try-lock: the per-frame step (from the game's input update, see
     /// [`hooks::set_frame_hook`]) skips a frame rather than wait; the slow paths (start-up,
     /// unload) wait.
     struct Shared {
@@ -1602,18 +1602,26 @@ mod game {
         }
 
 
-        // The per-frame step: if the pad update stopped calling it for a second, run it from here.
+        // The per-frame step: if the game stopped calling it for a second, run it from here.
         let stalled = k.frame_driven && now.saturating_sub(k.last_frame_step) > 1000 && k.last_frame_step != 0;
         if !k.frame_driven || stalled {
             tick(k);
         }
         if now >= k.frame_report_at + 5000 {
             let fallback = hooks::FALLBACK_STEPS.swap(0, Ordering::Relaxed);
+            let input = hooks::INPUT_STEPS.swap(0, Ordering::Relaxed);
+            let pad = hooks::PAD_STEPS.swap(0, Ordering::Relaxed);
+            let mut from = Vec::new();
+            for (n, what) in [(input, "the input update"), (pad, "the pad update"), (fallback, "the camera / action reads")] {
+                if n > 0 {
+                    from.push(alloc::format!("{n} from {what}"));
+                }
+            }
             let l = alloc::format!(
                 "FRAME {} per-frame steps in the last {} ms{}{}",
                 k.frame_steps,
                 now.saturating_sub(k.frame_report_at),
-                if fallback > 0 { alloc::format!(" ({fallback} from the camera / action reads: no pad update)") } else { String::new() },
+                if from.is_empty() { String::new() } else { alloc::format!(" ({})", from.join(", ")) },
                 if stalled { " (stalled: running from the slow work)" } else { "" }
             );
             k.log.line(&l);
@@ -1674,12 +1682,14 @@ mod game {
                 }
             }
         }
+        // Clicks shorter than the time between two steps: down for this step all the same.
+        let presses = host::os::take_presses();
         let mut held: Vec<u16> = Vec::new();
         for &code in &k.keys {
             let down = match code {
                 config::WHEEL_UP => now < k.wheel_until[0],
                 config::WHEEL_DOWN => now < k.wheel_until[1],
-                c if config::is_mouse_button(c) => focus.is_some() && crate::confine::key_down(c),
+                c if config::is_mouse_button(c) => focus.is_some() && crate::confine::key_down_or(c, c < 32 && presses >> c & 1 != 0),
                 // Extended keys: also as the OS has them (some hosts give the game their scan codes
                 // without the 0xE0, so the game's table has them as numpad keys).
                 c @ (0x21..=0x28 | 0x2D | 0x2E) => {
@@ -3321,10 +3331,11 @@ mod game {
             let mut notes = Vec::new();
             let installed = hooks::install(base, host::hooks::game_size(), &mut notes);
             let l = alloc::format!(
-                "HOOKS action values {}, pressed bit {}, pad {}",
+                "HOOKS action values {}, pressed bit {}, pad {}, input update {}",
                 if installed.rows { "on" } else { "OFF" },
                 if installed.digital { "on" } else { "OFF" },
-                if installed.pad { "on" } else { "off" }
+                if installed.pad { "on" } else { "off" },
+                if installed.input { "on" } else { "off" }
             );
             log.line(&l);
             for n in notes {
@@ -3590,12 +3601,18 @@ mod game {
                 state.vodka_note = Some(crate::toast::Notice::default());
             }
             state.log.flush();
-            // The per-frame step runs from the game's pad update when that hook is in (a timer
-            // tick came only 2-6 times a second, against 15-25 game frames).
-            state.frame_driven = state.installed.pad;
+            // The per-frame step runs from the game's input update (or its pad update) when that
+            // hook is in (a timer tick came only 2-6 times a second, against 15-25 game frames).
+            state.frame_driven = state.installed.input || state.installed.pad;
             let l = alloc::format!(
                 "FRAME per-frame step from {}",
-                if state.frame_driven { "the game's pad update" } else { "nowhere (pad hooks missing)" }
+                if state.installed.input {
+                    "the game's input update (once per game frame)"
+                } else if state.installed.pad {
+                    "the game's pad update (only while a pad is there; else the camera / action reads)"
+                } else {
+                    "nowhere (input update and pad hooks missing)"
+                }
             );
             state.log.line(&l);
             state.log.flush();

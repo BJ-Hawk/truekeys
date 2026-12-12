@@ -177,7 +177,12 @@ mod window {
     const HTCLIENT: isize = 1;
 
     pub fn key_down(vk: u16) -> bool {
-        let down = os::async_key_down(i32::from(vk));
+        key_down_or(vk, false)
+    }
+
+    /// [`key_down`], or `pressed`: a press since the last step that was let go again before it.
+    pub fn key_down_or(vk: u16, pressed: bool) -> bool {
+        let down = os::async_key_down(i32::from(vk)) || pressed;
         if crate::config::is_mouse_button(vk) { FOCUS.lock().button(vk, down) } else { down }
     }
 

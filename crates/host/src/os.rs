@@ -108,6 +108,23 @@ pub unsafe fn find_export(module_base: *const u8, name: &str) -> Option<*const c
     (a != 0).then_some(a as *const c_void)
 }
 
+/// Mouse buttons pressed since the controls' step last looked (bit = Windows key code: 1 left,
+/// 2 right, 4 middle, 5 back, 6 forward). The step samples the buttons once per game frame; a
+/// click that goes down and up between two samples would be missed without this.
+static PRESSES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// A mouse button went down (raw input, or the native host's pointer events).
+pub fn note_press(vk: u16) {
+    if vk < 32 {
+        PRESSES.fetch_or(1 << vk, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The presses since the last call ([`note_press`] bits), cleared.
+pub fn take_presses() -> u32 {
+    PRESSES.swap(0, core::sync::atomic::Ordering::Relaxed)
+}
+
 /// `GetAsyncKeyState(vk) < 0`.
 pub fn async_key_down(vk: i32) -> bool {
     if crate::native::on() {

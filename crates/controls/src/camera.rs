@@ -318,6 +318,13 @@ pub fn on_raw_input(lparam: isize) {
             return;
         }
         let flags = b.add(24).cast::<u16>().read_unaligned();
+        // usButtonFlags: the downs (RI_MOUSE_*_DOWN), latched for the step (host::os::note_press).
+        let buttons = b.add(28).cast::<u16>().read_unaligned();
+        for (down, vk) in [(0x0001, 1), (0x0004, 2), (0x0010, 4), (0x0040, 5), (0x0100, 6)] {
+            if buttons & down != 0 {
+                host::os::note_press(vk);
+            }
+        }
         if flags & MOUSE_MOVE_ABSOLUTE != 0 {
             ABSOLUTE.fetch_add(1, Ordering::Relaxed);
             return;
