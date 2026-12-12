@@ -239,6 +239,13 @@ mod game {
         })
     }
 
+    /// Whether the player's mapper has the device attached. The mapper holds 8 device slots
+    /// (0x30 bytes each, from mapper+0x2530), the device id byte at +0x28 (0xFF: empty); read
+    /// from the game's attach / detach (0x1441C9310 / 0x1441C9760).
+    unsafe fn mapper_has_device(mapper: usize, dev: u8) -> bool {
+        (0..8).any(|i| ((mapper + 0x2558 + 0x30 * i) as *const u8).read_volatile() == dev)
+    }
+
     /// Points the action's mappings back at the game's lists (only mappings still holding one of
     /// the mod's lists). Returns whether anything changed.
     unsafe fn restore_lists(base: usize, id: usize, lists: &[(usize, usize)]) -> bool {
@@ -313,7 +320,10 @@ mod game {
     }
 
     struct Controls {
-        kb_attached: bool,
+        /// The host's mouse keys were filtered from the keyboard device (once, at the first attach).
+        kb_filtered: bool,
+        /// "Keyboard device not registered" was logged.
+        kb_unregistered_logged: bool,
         /// The game's whole binding table was written to truekeys-bindings-dump.tsv (once per load).
         binds_dumped: bool,
         /// Native keys: action id -> (key, [(the mod's list, the game's list it replaced)]).
@@ -1164,7 +1174,10 @@ mod game {
         };
         // KEYBIND (native keyboard). The game has a keyboard device (0x149AB1BC0) that it polls
         // but never attaches to the player's controls, and no action has a key in its bindings.
-        // The mod attaches the device once (0x041C9310) and gives each action in [native] its own
+        // The mod attaches the device (0x041C9310), and again whenever the game takes it off: a
+        // change of the active user (0x142232BB0) detaches devices and attaches the user's (on
+        // VODKA the first step comes before the start screen has its user, and the keyboard was
+        // dropped for good: issue 90). It gives each action in [native] its own
         // source list holding the key (source category 0x0000 = keyboard, the VK code), then
         // marks the routing for rebuild (0x01BA5250); the game drives the action from then on.
         //
@@ -1245,24 +1258,34 @@ mod game {
             // objects; every pointer is checked before it is followed, and a mapping is only
             // touched while it is in its action's current mapping array.
             unsafe {
-                if !want.is_empty() && !k.kb_attached {
+                if !want.is_empty() {
                     let get_id: unsafe extern "system" fn(usize) -> u8 = core::mem::transmute(base_now + GET_DEVICE_ID);
                     let dev = get_id(base_now + KEYBOARD_DEVICE);
-                    if dev < 32 {
+                    if dev < 32 && !mapper_has_device(base_now + MAPPER, dev) {
                         let attach: unsafe extern "system" fn(u8) = core::mem::transmute(base_now + ATTACH_DEVICE);
                         attach(dev);
+                        let again = k.kb_dev < 32;
                         k.kb_dev = dev;
-                        if host::native::on() {
+                        if !k.kb_filtered && host::native::on() {
                             let l = match crate::native_host::filter_keys(base_now + KEYBOARD_DEVICE, base_now + MAPPER, base_now + 0x041C_94D0) {
                                 Ok(()) => String::from("KEYBIND the host's mouse keys (F13-F19) are kept from the game"),
                                 Err(e) => alloc::format!("KEYBIND WARNING: the host's mouse keys (F13-F19) reach the game ({e})"),
                             };
                             k.log.line(&l);
                         }
+                        k.kb_filtered = true;
+                        changed = true;
+                        let l = if again {
+                            alloc::format!("KEYBIND keyboard device id {dev} attached again (the game had taken it off the player's mapper)")
+                        } else {
+                            alloc::format!("KEYBIND keyboard device id {dev} attached to the player's mapper")
+                        };
+                        k.log.line(&l);
+                    } else if dev >= 32 && !k.kb_unregistered_logged {
+                        k.kb_unregistered_logged = true;
+                        let l = alloc::format!("KEYBIND keyboard device id {dev}: not registered yet, not attached (tried again each frame)");
+                        k.log.line(&l);
                     }
-                    k.kb_attached = true;
-                    let l = alloc::format!("KEYBIND keyboard device id {dev} {}", if dev < 32 { "attached to the player's mapper" } else { "not registered: not attached" });
-                    k.log.line(&l);
                 }
                 // Undo actions no longer wanted, or whose key changed.
                 let stale: Vec<usize> = k
@@ -3454,7 +3477,8 @@ mod game {
                 rebound: BTreeMap::new(),
                 copied: BTreeMap::new(),
                 native_warned: alloc::collections::BTreeSet::new(),
-                kb_attached: false,
+                kb_filtered: false,
+                kb_unregistered_logged: false,
                 binds_dumped: false,
                 keybound: BTreeMap::new(),
                 keycombo: BTreeMap::new(),
