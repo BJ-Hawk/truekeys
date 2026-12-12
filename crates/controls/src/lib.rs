@@ -585,11 +585,10 @@ mod game {
 
     unsafe extern "system" fn wheel_wndproc(hwnd: host::os::Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize {
         // The cursor: kept in the window, out while a menu is up, back when it closes (confine.rs);
-        // the arrow over the game's picture.
+        // over the game's picture the arrow in a menu, and none in play.
         crate::confine::before(hwnd, msg, wparam, lparam);
-        if msg == host::os::WM_SETCURSOR && lparam & 0xFFFF == 1 && crate::confine::WANT_OUT.load(Ordering::Relaxed) {
+        if msg == host::os::WM_SETCURSOR && crate::confine::set_cursor(hwnd, lparam) {
             crate::confine::after(hwnd, msg);
-            host::os::cursor_arrow();
             return 1;
         }
         if msg == host::os::WM_ACTIVATE {
@@ -2447,6 +2446,7 @@ mod game {
         // The mouse (only for the game's own window, not in menus that took the pad).
         let wheel_now = wheel_held || k.ids.wheel.is_some_and(|id| values.contains_key(&id));
         let live = focus.is_some() && state != "menu" && !phone_here;
+        crate::confine::PLAY.store(focus.is_some() && state != "menu", Ordering::Relaxed);
         let menu_blocks_look = k.picker_open || shop_accept;
         let native = k.cfg.mouse.camera == CameraMode::Native && crate::LOOK_HOOKED.load(Ordering::Relaxed);
         camera::NATIVE_Y_FACTOR.store(k.cfg.mouse.vertical_sensitivity.to_bits(), Ordering::Relaxed);

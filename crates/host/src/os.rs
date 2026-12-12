@@ -305,6 +305,15 @@ pub fn cursor_arrow() {
     }
 }
 
+/// No cursor over the window (for `WM_SETCURSOR` in play, where a host didn't hide it).
+pub fn cursor_none() {
+    let set = SET_CURSOR.get();
+    if set != 0 {
+        // SAFETY: SetCursor(NULL).
+        unsafe { core::mem::transmute::<usize, extern "system" fn(usize) -> usize>(set)(0) };
+    }
+}
+
 /// Copies `out.len()` bytes at `at` of this process through `ReadProcessMemory`: a page that isn't
 /// there makes it return false instead of faulting.
 pub fn read_memory(at: usize, out: &mut [u8]) -> bool {
