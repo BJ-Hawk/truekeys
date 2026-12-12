@@ -1119,10 +1119,23 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert_eq!(shoulder, [key("F16")]);
         // The zoom only takes a native key: the wheel presses it, and no other key has it (#22).
         for (wheel, spare, action) in [("WheelUp", "F17", "SNIPER_ZOOM_IN_SECONDARY"), ("WheelDown", "F18", "SNIPER_ZOOM_OUT_SECONDARY")] {
-            assert_eq!(what(&chain, wheel), [What::Key(key(spare))]);
+            assert_eq!(what(&chain, wheel)[0], What::Key(key(spare)));
             let on: Vec<u16> = c.keybind.iter().filter(|(a, _)| a == action).map(|&(_, k)| k).collect();
             assert_eq!(on, [key(spare)]);
         }
+        // Aim down the sight: its own native key, pressed by V and the wheel up while aiming; Shift
+        // is sprint only, so sprint starts while aiming. V's camera view is a spare key, so V while
+        // aiming doesn't switch the camera too.
+        let on = |action: &str| -> Vec<u16> { c.keybind.iter().filter(|(a, _)| a == action).map(|&(_, k)| k).collect() };
+        assert_eq!(on("ACCURATE_AIM"), [key("F19")]);
+        assert_eq!(on("NEXT_CAMERA"), [key("F20")]);
+        assert_eq!(on("SPRINT"), [key("LShift")]);
+        assert_eq!(what(&chain, "V"), [What::Key(key("F19"))]);
+        let up = c.lookup(&chain, key("WheelUp")).unwrap();
+        assert!(up.iter().any(|t| t.tap && t.what == What::Key(key("F19"))));
+        assert_eq!(what(&chain, "LShift"), []);
+        let (foot, _) = c.with_held_layers(c.chain("foot", false), &[], &[]);
+        assert_eq!(what(&foot, "V"), [What::Key(key("F20"))]);
     }
 
     #[test]

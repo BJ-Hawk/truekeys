@@ -446,9 +446,11 @@ mod game {
         fishing_phase: crate::fishing::FishingPhase,
         fishing_fast: bool,
         wheel_queue: i32,
-        /// The wheel zooming a scope (scope.rs), and whether it was last tick.
+        /// The wheel zooming a scope (scope.rs), and which way it was last tick (Some(in?)).
         scope_zoom: crate::scope::Zoom,
-        scope_zooming: bool,
+        scope_zooming: Option<bool>,
+        /// The zoom key waits until then (a wheel tap goes first).
+        zoom_after: u64,
         /// The radio menu's section was on last tick.
         radio_was: bool,
         /// pool.rs: the cue ball is being placed; the shot's view; "adjust cue" in it and the mouse
@@ -2240,7 +2242,7 @@ mod game {
                 _ => None,
             })
         });
-        let mut zooming = false;
+        let mut zooming = None;
         if let ([Some(zoom_in), Some(zoom_out)], false) = (zoom_keys, phone_here) {
             held.retain(|&code| !matches!(code, config::WHEEL_UP | config::WHEEL_DOWN));
             k.wheel_queue = 0;
@@ -2248,10 +2250,29 @@ mod game {
             k.wheel_next = 0;
             let delta = if focus.is_some() { wheel_delta } else { 0 };
             if let Some(inward) = k.scope_zoom.step(now, delta, k.cfg.wheel_ms) {
-                zooming = true;
-                virt.push(if inward { zoom_in } else { zoom_out });
-                if !k.scope_zooming {
-                    k.log.line(if inward { "ZOOM in (wheel)" } else { "ZOOM out (wheel)" });
+                zooming = Some(inward);
+                if k.scope_zooming != zooming {
+                    // The wheel line's `tap:key:` targets: once per spin, not per notch ([aim]
+                    // WheelUp's aim down the sight). The zoom waits until they are let go: the
+                    // game doesn't take aim down the sight while the zoom key is down.
+                    let code = if inward { config::WHEEL_UP } else { config::WHEEL_DOWN };
+                    let mut tapped = String::new();
+                    for t in k.cfg.lookup(&chain, code).unwrap_or_default() {
+                        if let (What::Key(c), true) = (&t.what, t.tap) {
+                            k.key_taps.push((*c, now, now + k.cfg.tap_ms));
+                            tapped.push_str(" + tap ");
+                            tapped.push_str(&config::key_name(*c));
+                        }
+                    }
+                    if !tapped.is_empty() {
+                        k.scope_zoom.delay(k.cfg.tap_ms);
+                        k.zoom_after = now + k.cfg.tap_ms;
+                    }
+                    let l = alloc::format!("ZOOM {} (wheel){tapped}", if inward { "in" } else { "out" });
+                    k.log.line(&l);
+                }
+                if now >= k.zoom_after {
+                    virt.push(if inward { zoom_in } else { zoom_out });
                 }
             }
         } else {
@@ -3541,7 +3562,8 @@ mod game {
                 fishing_fast: false,
                 wheel_queue: 0,
                 scope_zoom: Default::default(),
-                scope_zooming: false,
+                scope_zooming: None,
+                zoom_after: 0,
                 radio_was: false,
                 pool_ball: false,
                 pool_shot: false,
