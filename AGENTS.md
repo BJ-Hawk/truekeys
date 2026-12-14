@@ -11,7 +11,9 @@ each key sends the game's own control actions. The README covers how it works an
 Don't break these, even when asked to "just make it work":
 
 1. **Never controller input.** Don't add `pad:` targets to `config/truekeys.ini`. Don't write the
-   game's pad state, imitate a controller or pass the host's pad through. When the game only reacts
+   game's pad state, imitate a controller or pass the host's pad through while the keyboard and
+   mouse are in use (`host_pad = auto` hands the game to a real controller only while it is the
+   device in use; don't widen that). When the game only reacts
    to a pad button, hook that check so it reads the game action (see `HIDDEN_BY_BINDING` in
    `crates/controls/src/lib.rs`). If you can't find a native path, stop and report what you found.
    Don't fall back to a pad mapping. The existing `Num8` / `Num5 = pad:LS_*` lean lines are a known
