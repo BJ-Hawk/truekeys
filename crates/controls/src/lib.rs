@@ -207,6 +207,10 @@ mod game {
         unsafe { mappings(base, id) }.into_iter().any(|mapping| crate::peek::r8(mapping + 0x41) == 1)
     }
 
+    const SHOP_VERTICAL: [(usize, u16, u16); 2] = [
+        (0x1AD, 0x26, 0x57), // GAME_MENU_UP
+        (0x1AE, 0x28, 0x53), // GAME_MENU_DOWN
+    ];
     const ATM_CONFIRM: (usize, u16, u16) = (0x1A9, 0x0D, 0x20); // GAME_MENU_ACCEPT, Enter -> Space
     const ATM_AMOUNT: [(usize, u16, u16); 2] = [
         (0x1C9, 0x25, 0x41), // GAME_MENU_DECREASE_AMOUNT, Left -> A
@@ -1242,17 +1246,21 @@ mod game {
                 && action_active(base_now, ATM_CONFIRM.0)
                 && ATM_AMOUNT.iter().all(|&(id, _, _)| action_active(base_now, id)))
                 .then(|| crate::menu::atm_screen(base_now)).flatten();
-            let mut remap_atm = |(id, original, replacement)| {
+            let mut remap_stock = |(id, original, replacement)| {
                 if want.get(&id) != Some(&original) || want_combo.contains_key(&id) {
                     return false;
                 }
                 want.insert(id, replacement);
                 true
             };
-            let atm_confirm = atm_screen.is_some() && remap_atm(ATM_CONFIRM);
+            let car_shop = k.state == "car" && k.shop_hints != (false, false) && !rebind_pending;
+            if car_shop {
+                for binding in SHOP_VERTICAL { remap_stock(binding); }
+            }
+            let atm_confirm = atm_screen.is_some() && remap_stock(ATM_CONFIRM);
             let mut atm_amount = [false; 2];
             if atm_screen == Some(crate::menu::AtmScreen::Amount) {
-                atm_amount = ATM_AMOUNT.map(&mut remap_atm);
+                atm_amount = ATM_AMOUNT.map(&mut remap_stock);
             }
             let mut changed = false;
             let (mut fresh, mut again) = (0u32, 0u32);
@@ -1470,6 +1478,7 @@ mod game {
                     k.log.line(&l);
                 }
                 let is_bound = |(id, _, key)| k.keybound.get(&id).is_some_and(|(vk, lists)| *vk == key && !lists.is_empty());
+                runtime::SHOP_WS.store(car_shop && SHOP_VERTICAL.into_iter().all(is_bound), Ordering::Relaxed);
                 runtime::set_atm_hints(
                     atm_confirm && is_bound(ATM_CONFIRM),
                     [0, 1].map(|i| atm_amount[i] && is_bound(ATM_AMOUNT[i])),
@@ -1968,7 +1977,7 @@ mod game {
                 held.retain(|&c| c != code);
             }
         }
-        let shop_ready = focus.is_some() && state == "foot" && !minigame && !phone_here;
+        let shop_ready = focus.is_some() && matches!(state, "foot" | "car") && !minigame && !phone_here;
         let space_pressed = held.contains(&0x20) && !k.down.get(&0x20).copied().unwrap_or(false);
         let q_pressed = held.contains(&0x51) && !k.down.get(&0x51).copied().unwrap_or(false);
         let shop_accept_active = || !action_active(base, 0x29E) // FEED_MESSAGE_ACCEPT is a separate dialog.
@@ -2003,7 +2012,7 @@ mod game {
         }
         let space = table.0[0x20] & KEY_DOWN != 0;
         let enter = 0x0D;
-        let picker_ready = world && shop_ready && !shop_accept
+        let picker_ready = world && state == "foot" && shop_ready && !shop_accept
             && !held.contains(&0xA2); // Left Ctrl cancels by default.
         if !picker_ready {
             k.picker_open = false;
@@ -2189,6 +2198,22 @@ mod game {
 
         // Add up what the held keys drive.
         let mut values: BTreeMap<usize, f32> = BTreeMap::new();
+        // In a car shop the selector still reads the on-foot menu axis. Copy only
+        // that action, respecting remapped keys and explicit car bindings.
+        if state == "car" && (shop_tabs || shop_accept) {
+            let foot = k.cfg.chain("foot", false);
+            for &code in &held {
+                for target in k.cfg.lookup(&foot, code).unwrap_or_default() {
+                    if let (What::Action(name, Some(id), value), false, false) = (&target.what, target.tap, target.toggle) {
+                        if name == "GAME_MENU_LEFT_AXIS_X" && !k.cfg.lookup(&chain, code).unwrap_or_default()
+                            .iter().any(|t| matches!(&t.what, What::Action(_, Some(other), _) if other == id))
+                        {
+                            *values.entry(*id).or_insert(0.0) += *value;
+                        }
+                    }
+                }
+            }
+        }
         let mut buttons = 0u32;
         let (mut lt, mut rt) = (0.0f32, 0.0f32);
         let mut stick: Option<(f32, f32)> = None;
@@ -3674,6 +3699,12 @@ mod game {
     pub mod runtime {
         use super::*;
         use core::sync::atomic::{AtomicBool, AtomicU64};
+
+        pub(super) static SHOP_WS: AtomicBool = AtomicBool::new(false);
+
+        pub fn shop_ws() -> bool {
+            SHOP_WS.load(Ordering::Relaxed)
+        }
 
         static SHOP_HINTS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 

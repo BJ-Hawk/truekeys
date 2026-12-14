@@ -60,6 +60,7 @@ EXTRA = {
     2007: {'stick': 27, 'lit': 'left'},
     2008: {'stick': 28, 'lit': 'right'},
     2009: {'pair': ('keycap:Up', 'keycap:Down')},   # Up / Down arrows (a worn item's style switch: "ways to wear")
+    2010: {'pair': ('keycap:W', 'keycap:S')},         # W / S (the car shop's paint selector)
 }
 # Every icon number the game's library has (Main's statics), in order.
 GAME_ICONS = sorted(list(PAD) + STICKS)

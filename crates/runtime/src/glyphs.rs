@@ -84,6 +84,7 @@ const W_SCROLL_ICON: u32 = 2002;
 const ARROWS_LR_ICON: u32 = 2003;
 /// The Up and Down arrow keycaps side by side (EXTRA 2009).
 const ARROWS_UD_ICON: u32 = 2009;
+const SHOP_WS_ICON: u32 = 2010;
 const LEFT_RIGHT_GROUP: &str = "INPUTHC_0x7f725989";
 /// Both mouse buttons on one mouse (EXTRA 2004): a prompt asking for two actions that are the
 /// left and the right button (the gym's lift: LT + RT).
@@ -294,6 +295,7 @@ unsafe extern "system" fn icon_list(a: usize, list: *mut u32, c: usize, d: usize
                     saved[idx] = id;
                     let confirm_cap = if confirm_hint { icons::picker_accept_keycap(&st.keycaps, id) } else { None };
                     let to = confirm_cap.unwrap_or_else(|| st.map.iter().find(|(from, _)| *from == id).map_or(id, |&(_, to)| to));
+                    let to = car_shop_cap(st, id).unwrap_or(to);
                     shown[idx] = to;
                     list.add(idx).write(to);
                 }
@@ -657,6 +659,16 @@ unsafe extern "system" fn icon_resolve(this: usize, token: *const u8, list: *mut
     }
 }
 
+fn car_shop_cap(st: &State, id: u32) -> Option<u32> {
+    if id == ARROWS_UD_ICON {
+        return truekeys_controls::runtime::shop_ws().then_some(SHOP_WS_ICON);
+    }
+    if st.state != "car" { return None; }
+    let action = match id { 34 => "FRONTEND_LB", 36 => "FRONTEND_RB", _ => return None };
+    let key = icons::shop_hint_key(action, truekeys_controls::runtime::shop_hints().0, false)?;
+    st.keycaps.iter().position(|&vk| vk == key).map(|i| icons::KEYCAP_BASE + i as u32)
+}
+
 /// The builder's "controller input -> button icon": the game's icon, then the keycap the current
 /// state's map gives that button (as the prompt lists get), so a list built here shows keys too.
 unsafe extern "system" fn button_icon(input: u32, a: u8, b: u8) -> i32 {
@@ -676,6 +688,7 @@ unsafe extern "system" fn button_icon(input: u32, a: u8, b: u8) -> i32 {
             return keycap as i32;
         }
     }
+    if let Some(cap) = car_shop_cap(st, id as u32) { return cap as i32; }
     let Some(&(_, mut to)) = st.map.iter().find(|(from, _)| *from == id as u32) else { return id };
     let state = st.state;
     // The throttle key (W, whose wheel sets the level): "W + wheel" on the prompts built here (the
