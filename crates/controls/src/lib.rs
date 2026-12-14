@@ -1867,6 +1867,9 @@ mod game {
                 k.wheel_queue = 0;
             }
             runtime::set_pad_in_use(pad_mode);
+            if pad_mode && runtime::pad_is_playstation() {
+                k.log.line("DEVICE a PlayStation controller is connected: prompts show its buttons");
+            }
             // The slow work changes the lists: now, in this frame.
             runtime::slow_now();
         }
@@ -3875,8 +3878,19 @@ mod game {
 
         static PAD_IN_USE: AtomicBool = AtomicBool::new(false);
 
+        static PAD_PLAYSTATION: AtomicBool = AtomicBool::new(false);
+
         pub(crate) fn set_pad_in_use(pad: bool) {
+            if pad {
+                PAD_PLAYSTATION.store(host::os::sony_pad_connected(), Ordering::Relaxed);
+            }
             PAD_IN_USE.store(pad, Ordering::Relaxed);
+        }
+
+        /// The controller in use is a PlayStation one, as far as Windows shows (looked up each
+        /// time a controller takes over): prompts get its buttons' pictures (glyphs.rs).
+        pub fn pad_is_playstation() -> bool {
+            PAD_PLAYSTATION.load(Ordering::Relaxed)
         }
 
         /// `host_pad = auto` with a controller in use: prompts keep the game's own buttons (glyphs.rs).

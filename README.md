@@ -182,7 +182,9 @@ these copies on Uninstall.
   `truekeys-run<N>.log` (bindings read, states, key presses).
 - **Controller** (`host_pad = auto`, the default): press a button on a controller, or push a
   trigger or stick far, and the controller has the game: its buttons do what they do without
-  truekeys, the camera behaves as the game has it, and new prompts show its buttons. Any key, mouse
+  truekeys, the camera behaves as the game has it, and new prompts show its buttons (a PlayStation
+  controller's, when Windows shows one connected: with an Xbox pad plugged in as well, or the
+  controller hidden behind a remapper, the pictures can be the other kind's). Any key, mouse
   button or wheel notch, or moving the mouse, gives the game back to the keyboard and mouse. The
   press that changes the device may not count yet, and it is one device at a time: a key and a
   controller button don't work together. Nothing is unhooked for this: the native keys' binding

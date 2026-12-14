@@ -13,6 +13,26 @@ use crate::config::{Config, Pad, What};
 
 pub const KEYCAP_BASE: u32 = 1000;
 
+/// The library's pictures for a controller in use (tools/build_icon_library.py), besides the
+/// game's own numbers: the stick icons as a controller has them (the game's numbers hold keyboard
+/// & mouse pictures), and every pad and stick icon as a PlayStation controller has it.
+pub const PAD_STICK_BASE: u32 = 3000;
+pub const PLAYSTATION_BASE: u32 = 4000;
+const PAD_ICONS: [u32; 20] = [4, 5, 6, 7, 8, 9, 10, 11, 16, 25, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39];
+const STICK_ICONS: [u32; 18] = [12, 13, 14, 15, 17, 18, 19, 20, 58, 21, 22, 23, 24, 26, 27, 28, 29, 59];
+
+/// The picture a game icon number gets while a controller is in use.
+pub fn pad_icon(icon: u32, playstation: bool) -> u32 {
+    let stick = STICK_ICONS.contains(&icon);
+    if playstation && (stick || PAD_ICONS.contains(&icon)) {
+        PLAYSTATION_BASE + icon
+    } else if stick {
+        PAD_STICK_BASE + icon
+    } else {
+        icon
+    }
+}
+
 pub fn picker_accept_keycap(keycaps: &[u16], icon: u32) -> Option<u32> {
     let key = icon.checked_sub(KEYCAP_BASE).and_then(|index| keycaps.get(index as usize));
     // The builder may supply the raw controller A icon or an already resolved keycap.
@@ -357,6 +377,19 @@ pub fn fishing_reel_hint(token: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_controller_in_use_gets_its_own_pictures() {
+        use super::{pad_icon, PAD_STICK_BASE, PLAYSTATION_BASE};
+        // A (30) and the left stick up (12): an Xbox pad keeps the game's button, a PlayStation
+        // one gets its own; the sticks never keep the keyboard & mouse pictures.
+        assert_eq!((pad_icon(30, false), pad_icon(30, true)), (30, PLAYSTATION_BASE + 30));
+        assert_eq!((pad_icon(12, false), pad_icon(12, true)), (PAD_STICK_BASE + 12, PLAYSTATION_BASE + 12));
+        // Keycaps and pictures already swapped stay.
+        for icon in [0, 1004, 2000, PAD_STICK_BASE + 12, PLAYSTATION_BASE + 30] {
+            assert_eq!((pad_icon(icon, false), pad_icon(icon, true)), (icon, icon));
+        }
+    }
+
     #[test]
     fn picker_accept_replaces_only_the_confirm_icon() {
         use super::{picker_accept_keycap, KEYCAP_BASE};
