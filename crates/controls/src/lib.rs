@@ -387,6 +387,8 @@ mod game {
         device: crate::device::Device,
         /// Why `host_pad = auto` can't work here was logged.
         auto_warned: bool,
+        /// Frames left to tell the game its input listeners are stale in ([`LISTENERS_STALE`]).
+        relisten: u8,
         /// Hidden mappings already looked at: (mapping, its source list then).
         lookup_seen: Vec<(usize, usize)>,
         mg_was: bool,
@@ -1328,6 +1330,9 @@ mod game {
                     // lookup hook: it rests until the keys are back.
                     crate::srclookup::set_paused(k.lists_pad);
                     changed = true;
+                    // The game's listeners are filed by source: it files them again.
+                    ((base_now + LISTENERS_STALE) as *mut u8).write(1);
+                    k.relisten = RELISTEN_FRAMES;
                     let l = alloc::format!(
                         "DEVICE {} binding lists hold their {}",
                         k.own_lists.len(),
@@ -1733,6 +1738,20 @@ mod game {
         k.log.flush();
     }
 
+    /// The game's own "the bindings changed" byte. Its control update sets it when it applies a
+    /// binding change (0x141C82242) and clears it at the start of the next one (0x142232C80);
+    /// while it is set, the registry of input listeners (prompts and the like, filed by the input
+    /// sources of their actions) is filed again from the bindings (0x14097C340). A change of
+    /// sources without it leaves a listener under its old sources: it isn't found there when it
+    /// goes, and the game walks a dead object (0x140613B56).
+    const LISTENERS_STALE: usize = 0x0AB7_B151;
+    /// The registry's read of that byte (cmp byte [rip+..], 1): `host_pad = auto` needs it there.
+    const LISTENERS_STALE_READ: (usize, [u8; 7]) = (0x0097_C37C, [0x80, 0x3D, 0xCE, 0xED, 0x1F, 0x0A, 0x01]);
+    /// The mapper's routing-dirty byte (MARK_ROUTING_DIRTY sets it, the rebuild clears it).
+    const ROUTING_DIRTY: usize = 0x0AB7_7B90 + 0x2787;
+    /// Frames the byte is set for after a change of sources, at most.
+    const RELISTEN_FRAMES: u8 = 30;
+
     /// The per-frame step: keys, state, actions, mouse.
     fn tick(k: &mut Controls) {
         let base = host::hooks::game_base();
@@ -1822,10 +1841,14 @@ mod game {
             || held.iter().any(|&c| !spare(usize::from(c)))
             || table.0.iter().enumerate().any(|(c, &d)| d & KEY_DOWN != 0 && !spare(c));
         let auto = k.cfg.host_pad == config::HostPad::Auto;
-        let auto_ok = k.installed.pad && k.installed.input;
+        // SAFETY: the game image is mapped at `base`; seven bytes of its code.
+        let auto_ok = k.installed.pad
+            && k.installed.input
+            && auto
+            && unsafe { core::slice::from_raw_parts((base + LISTENERS_STALE_READ.0) as *const u8, 7) } == LISTENERS_STALE_READ.1;
         if auto && !auto_ok && !k.auto_warned {
             k.auto_warned = true;
-            k.log.line("DEVICE host_pad = auto needs the pad hooks and the input update hook, which are not both in: the host's pad is ignored");
+            k.log.line("DEVICE host_pad = auto needs the pad hooks, the input update hook and the supported build's listener registry, which are not all there: the host's pad is ignored");
         }
         let switched = if auto && auto_ok {
             k.device.step(now, keys_down, moved, pad_seen && focus.is_some())
@@ -1849,6 +1872,15 @@ mod game {
         }
         if pad_mode {
             held.clear();
+        }
+        // The lists changed their sources: the game files its input listeners again, in every
+        // frame until the routing is rebuilt (the slow work set the byte for this one).
+        if k.relisten != 0 {
+            // SAFETY: bytes of the supported image (LISTENERS_STALE_READ matched before any change).
+            unsafe {
+                ((base + LISTENERS_STALE) as *mut u8).write(1);
+                k.relisten = crate::device::relisten_left(k.relisten, ((base + ROUTING_DIRTY) as *const u8).read() != 0);
+            }
         }
 
         // State.
@@ -3634,6 +3666,7 @@ mod game {
                 lists_pad: false,
                 device: crate::device::Device::default(),
                 auto_warned: false,
+                relisten: 0,
                 lookup_seen: Vec::new(),
                 mg_was: false,
                 meditation: false,

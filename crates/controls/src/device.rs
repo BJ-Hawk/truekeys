@@ -64,9 +64,32 @@ impl Device {
     }
 }
 
+/// After the binding lists changed their sources, the game is told to file its input listeners
+/// again (the controls' `LISTENERS_STALE`): frames left to tell it in. While the routing is still
+/// to be rebuilt the count only runs down (the listeners must be filed after it), then two more.
+pub fn relisten_left(left: u8, routing_dirty: bool) -> u8 {
+    if routing_dirty { left.saturating_sub(1) } else { left.min(2).saturating_sub(1) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_listeners_are_filed_again_until_the_routing_is_rebuilt() {
+        // Dirty for three frames, then rebuilt: told in each of those and in two more.
+        let mut left = 30;
+        let mut told = 0;
+        for dirty in [true, true, true, false, false, false, false] {
+            if left != 0 {
+                told += 1;
+                left = relisten_left(left, dirty);
+            }
+        }
+        assert_eq!(told, 5);
+        // A routing that is never rebuilt doesn't keep it going for ever.
+        assert_eq!((0..100).fold(30, |l, _| relisten_left(l, true)), 0);
+    }
 
     #[test]
     fn a_controller_takes_over_once_the_keys_are_quiet() {
