@@ -258,11 +258,18 @@ pub fn is_paired_axis(action: &str) -> bool {
     matches!(action, "GAME_MENU_LEFT_AXIS_X" | "ID_132")
 }
 
+/// The shop's previous / next tab keys: [menu]'s previous-tab key (Q) and the [native] key of
+/// GAME_MENU_TAB_RIGHT (E).
+pub fn shop_tab_keys(cfg: &Config) -> [u16; 2] {
+    let next = cfg.keybind.iter().find(|(action, _)| action == "GAME_MENU_TAB_RIGHT").map_or(0x45, |&(_, key)| key);
+    [cfg.shop_prev_tab_key(), next]
+}
+
 /// The shop's own action labels follow the native keys routed by the controls.
-pub fn shop_hint_key(action: &str, tabs: bool, accept: bool) -> Option<u16> {
+pub fn shop_hint_key(action: &str, tabs: bool, accept: bool, tab_keys: [u16; 2]) -> Option<u16> {
     match action {
-        "FRONTEND_LB" | "GAME_MENU_TAB_LEFT" | "GAME_MENU_TAB_LEFT_ALT" if tabs => Some(0x51),
-        "FRONTEND_RB" | "GAME_MENU_TAB_RIGHT" | "GAME_MENU_TAB_RIGHT_ALT" if tabs => Some(0x45),
+        "FRONTEND_LB" | "GAME_MENU_TAB_LEFT" | "GAME_MENU_TAB_LEFT_ALT" if tabs => Some(tab_keys[0]),
+        "FRONTEND_RB" | "GAME_MENU_TAB_RIGHT" | "GAME_MENU_TAB_RIGHT_ALT" if tabs => Some(tab_keys[1]),
         "FRONTEND_ACCEPT" | "GAME_MENU_ACCEPT" | "FRONTEND_RDOWN" if accept => Some(0x20),
         _ => None,
     }
@@ -507,11 +514,11 @@ mod tests {
     }
     #[test]
     fn shop_hints_only_override_the_active_shop_actions() {
-        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", true, false), Some(0x51));
-        assert_eq!(shop_hint_key("GAME_MENU_TAB_RIGHT_ALT", true, false), Some(0x45));
-        assert_eq!(shop_hint_key("GAME_MENU_ACCEPT", false, true), Some(0x20));
-        assert_eq!(shop_hint_key("GAME_MENU_ACCEPT", true, false), None);
-        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", false, true), None);
-        assert_eq!(shop_hint_key("SHOP_BUY", true, true), None);
+        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", true, false, [0x51, 0x45]), Some(0x51));
+        assert_eq!(shop_hint_key("GAME_MENU_TAB_RIGHT_ALT", true, false, [0x51, 0x45]), Some(0x45));
+        assert_eq!(shop_hint_key("GAME_MENU_ACCEPT", false, true, [0x51, 0x45]), Some(0x20));
+        assert_eq!(shop_hint_key("GAME_MENU_ACCEPT", true, false, [0x51, 0x45]), None);
+        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", false, true, [0x51, 0x45]), None);
+        assert_eq!(shop_hint_key("SHOP_BUY", true, true, [0x51, 0x45]), None);
     }
 }
