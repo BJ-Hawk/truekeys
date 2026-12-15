@@ -13,6 +13,10 @@ take what it looks icons up by: the class names (`platform_xbsx.input_icons.Main
     menu / view): Kenney's Xbox Series set, labels filled dark so they read on any background;
   - the 18 stick icons (12-15, 17-20, 58 left; 21-24, 26-29, 59 right): keyboard & mouse
     pictures (assets/keycaps/sticks: W A S D keycaps, the mouse);
+  - for a controller in use (`host_pad = auto`), which the runtime swaps the game's numbers for:
+    `Main_Button_<3000 + N>` the stick icons as a controller has them (Kenney's Xbox Series
+    sticks), `Main_Button_<4000 + N>` every pad and stick icon as a PlayStation controller has
+    it (Kenney's PlayStation Series set);
   - extra pictures, `Main_Button_2000`...: a prompt standing for more than one key (the scroll
     wheel);
   - the keycaps, `Main_Button_<1000 + i>` for keycap i of assets/keycaps/glyphs.bin (Kenney keyboard &
@@ -46,6 +50,26 @@ PAD = {
 }
 # The stick icons, drawn for keyboard & mouse by make_stick_icons.py (glyphs/sticks/<N>.png).
 STICKS = [12, 13, 14, 15, 17, 18, 19, 20, 58, 21, 22, 23, 24, 26, 27, 28, 29, 59]
+# The same icons for a controller in use (crates/runtime/src/icons.rs: pad_icon). The sticks as
+# a controller has them: game icon number -> Kenney "<set>_stick_<this>" (all four ways: the
+# plain stick).
+PAD_STICK_BASE = 3000
+PAD_STICKS = {
+    12: 'l_up', 13: 'l_down', 14: 'l_left', 15: 'l_right', 17: 'l', 18: 'l_vertical', 19: 'l_horizontal', 20: 'l', 58: 'l',
+    21: 'r_up', 22: 'r_down', 23: 'r_left', 24: 'r_right', 26: 'r', 27: 'r_vertical', 28: 'r_horizontal', 29: 'r', 59: 'r',
+}
+# The pad icons on a PlayStation controller: game icon number -> Kenney "PlayStation Series/Default"
+# picture (menu / view are where Options / Create sit).
+PLAYSTATION_BASE = 4000
+PLAYSTATION = {
+    4: 'playstation_dpad_up', 5: 'playstation_dpad_down', 6: 'playstation_dpad_left', 7: 'playstation_dpad_right',
+    8: 'playstation_dpad', 9: 'playstation_dpad_all', 10: 'playstation_dpad_horizontal', 11: 'playstation_dpad_vertical',
+    16: 'playstation_stick_l_press', 25: 'playstation_stick_r_press',
+    30: 'playstation_button_cross', 31: 'playstation_button_circle', 32: 'playstation_button_square', 33: 'playstation_button_triangle',
+    34: 'playstation_trigger_l1', 35: 'playstation_trigger_l2', 36: 'playstation_trigger_r1', 37: 'playstation_trigger_r2',
+    38: 'playstation5_button_options', 39: 'playstation5_button_create',
+}
+assert sorted(PAD_STICKS) == sorted(STICKS) and sorted(PLAYSTATION) == sorted(PAD)
 # Our own icons for prompts that stand for more than one key (2000 + ...): Kenney
 # "Keyboard & Mouse/Default" pictures. The runtime gives these to the tokens it knows them for.
 EXTRA = {
@@ -60,7 +84,6 @@ EXTRA = {
     2007: {'stick': 27, 'lit': 'left'},
     2008: {'stick': 28, 'lit': 'right'},
     2009: {'pair': ('keycap:Up', 'keycap:Down')},   # Up / Down arrows (a worn item's style switch: "ways to wear")
-    2010: {'pair': ('keycap:W', 'keycap:S')},         # W / S (the car shop's paint selector)
 }
 # Every icon number the game's library has (Main's statics), in order.
 GAME_ICONS = sorted(list(PAD) + STICKS)
@@ -190,6 +213,14 @@ def pictures(glyphs, pack):
         if not os.path.exists(path):
             sys.exit(f'{path} missing')
         out.append((n, fit(Image.open(path)), f'stick (keyboard & mouse) sticks/{n}.png'))
+    controller = [(PAD_STICK_BASE + n, 'Xbox Series', f'xbox_stick_{name}') for n, name in PAD_STICKS.items()]
+    controller += [(PLAYSTATION_BASE + n, 'PlayStation Series', name) for n, name in PLAYSTATION.items()]
+    controller += [(PLAYSTATION_BASE + n, 'PlayStation Series', f'playstation_stick_{name}') for n, name in PAD_STICKS.items()]
+    for n, folder, name in controller:
+        path = os.path.join(pack, folder, name + '.png')
+        if not os.path.exists(path):
+            sys.exit(f'{path} missing')
+        out.append((n, fit(bigger(solid(Image.open(path).convert('RGBA')))), f'Kenney {folder} {name}'))
     keyboard = os.path.join(pack, 'Keyboard & Mouse')
     for n, name in EXTRA.items():
         if isinstance(name, dict) and 'stick' in name:
@@ -547,7 +578,8 @@ def main():
         sheet.alpha_composite(img, ((i % 16) * 68 + 2, (i // 16) * 68 + 2))
     sheet.save(os.path.join(a.out, 'input_icons_truekeys.png'))
     print(f'{path}: {len(data)} bytes, {len(pics)} icon classes ({len(PAD)} pad, {len(STICKS)} stick, '
-          f'{len(pics) - len(PAD) - len(STICKS) - len(EXTRA)} keycaps, {len(EXTRA)} extra)')
+          f'{len(pics) - len(PAD) - 3 * len(STICKS) - len(PLAYSTATION) - len(EXTRA)} keycaps, {len(EXTRA)} extra, '
+          f'{2 * len(PAD_STICKS) + len(PLAYSTATION)} for a controller in use)')
 
 
 if __name__ == '__main__':
