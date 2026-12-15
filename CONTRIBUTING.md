@@ -71,6 +71,8 @@ These rules cover the defaults and the code. Players can bind anything they like
 - **Keep to the existing layout**: `crates/host`, `crates/controls`, `crates/runtime`,
   `installer/`, `tools/`, `config/`. Don't move the project into a subfolder or add a parallel copy of
   a crate.
+- **Don't hard-code keys** in the code for something a player presses: every key comes from
+  `truekeys.ini`, so other layouts (AZERTY's ZQSD) can remap it. See AGENTS.md for how.
 - Keep one change per PR.
 - What you send in is licensed under the project's license, the [GNU GPL v3.0](LICENSE).
 

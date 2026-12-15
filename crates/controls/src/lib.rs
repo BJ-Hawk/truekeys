@@ -208,10 +208,11 @@ mod game {
     }
 
     const ATM_CONFIRM: (usize, u16, u16) = (0x1A9, 0x0D, 0x20); // GAME_MENU_ACCEPT, Enter -> Space
-    const ATM_AMOUNT: [(usize, u16, u16); 2] = [
-        (0x1C9, 0x25, 0x41), // GAME_MENU_DECREASE_AMOUNT, Left -> A
-        (0x1C8, 0x27, 0x44), // GAME_MENU_INCREASE_AMOUNT, Right -> D
-    ];
+    /// GAME_MENU_DECREASE_AMOUNT (Left) / GAME_MENU_INCREASE_AMOUNT (Right) -> the walk left /
+    /// right keys (A / D in the stock layout).
+    fn atm_amount_targets(keys: [u16; 2]) -> [(usize, u16, u16); 2] {
+        [(0x1C9, 0x25, keys[0]), (0x1C8, 0x27, keys[1])]
+    }
 
     fn picker_is_active(base: usize) -> bool {
         action_active(base, 0x1A9) && !action_active(base, 0x29E) && crate::menu::item_picker_open(base)
@@ -433,6 +434,11 @@ mod game {
         cfg_stamp: Option<(u64, u64)>,
         cfg_check_at: u64,
         keys: Vec<u16>,
+        map_pan_keys: [Option<u16>; 4],
+        /// The shop's previous-tab key and the ATM amount keys (Config::shop_prev_tab_key,
+        /// Config::atm_amount_keys).
+        shop_prev_key: u16,
+        atm_amount_keys: [u16; 2],
         down: BTreeMap<u16, bool>,
         presses: BTreeMap<u16, Press>,
         /// tap targets running: (action id, value, from ms, until ms) / (pad input, from, until).
@@ -795,6 +801,9 @@ mod game {
             );
             self.log.line(&l);
             self.keys = cfg.keys();
+            self.map_pan_keys = cfg.map_pan_keys();
+            self.shop_prev_key = cfg.shop_prev_tab_key();
+            self.atm_amount_keys = cfg.atm_amount_keys();
             PRESSURE_ALT.store(matches!(cfg.pressure_key, Some(0x12 | 0xA4 | 0xA5)), Ordering::Relaxed);
             crate::confine::CONFINE.store(cfg.mouse.confine_cursor, Ordering::Relaxed);
             self.cfg = cfg;
@@ -1240,7 +1249,7 @@ mod game {
             // binding stays in charge, and the same actions retain their keys elsewhere.
             let atm_screen = (!rebind_pending
                 && action_active(base_now, ATM_CONFIRM.0)
-                && ATM_AMOUNT.iter().all(|&(id, _, _)| action_active(base_now, id)))
+                && atm_amount_targets(k.atm_amount_keys).iter().all(|&(id, _, _)| action_active(base_now, id)))
                 .then(|| crate::menu::atm_screen(base_now)).flatten();
             let mut remap_atm = |(id, original, replacement)| {
                 if want.get(&id) != Some(&original) || want_combo.contains_key(&id) {
@@ -1252,7 +1261,7 @@ mod game {
             let atm_confirm = atm_screen.is_some() && remap_atm(ATM_CONFIRM);
             let mut atm_amount = [false; 2];
             if atm_screen == Some(crate::menu::AtmScreen::Amount) {
-                atm_amount = ATM_AMOUNT.map(&mut remap_atm);
+                atm_amount = atm_amount_targets(k.atm_amount_keys).map(&mut remap_atm);
             }
             let mut changed = false;
             let (mut fresh, mut again) = (0u32, 0u32);
@@ -1472,7 +1481,7 @@ mod game {
                 let is_bound = |(id, _, key)| k.keybound.get(&id).is_some_and(|(vk, lists)| *vk == key && !lists.is_empty());
                 runtime::set_atm_hints(
                     atm_confirm && is_bound(ATM_CONFIRM),
-                    [0, 1].map(|i| atm_amount[i] && is_bound(ATM_AMOUNT[i])),
+                    [0, 1].map(|i| atm_amount[i] && is_bound(atm_amount_targets(k.atm_amount_keys)[i])),
                 );
                 if changed {
                     let mark: unsafe extern "system" fn(usize) = core::mem::transmute(base_now + MARK_ROUTING_DIRTY);
@@ -1787,7 +1796,7 @@ mod game {
                 k.log.line("TOGGLE all off (state changed)");
             }
         }
-        // The world map (worldmap.rs): W A S D pan it, the wheel zooms it, a left-button drag pans
+        // The world map (worldmap.rs): movement keys pan it, the wheel zooms it, a left-button drag pans
         // it; a left click without a drag does what [menu] says (accept: a waypoint).
         let on_map = state == "menu" && k.installed_map && crate::worldmap::open(now, 300);
         let mut map_click: Option<u16> = None;
@@ -1798,8 +1807,7 @@ mod game {
         if on_map {
             let dt = if k.map_open { now.saturating_sub(k.map_step_ms).min(100) } else { 0 };
             k.map_step_ms = now;
-            let key = |c: u8| held.contains(&u16::from(c));
-            let (x, y) = (i32::from(key(b'D')) - i32::from(key(b'A')), i32::from(key(b'S')) - i32::from(key(b'W')));
+            let (x, y) = crate::worldmap::take_pan(&mut held, k.map_pan_keys);
             if (x, y) == (0, 0) || focus.is_none() {
                 k.map_pan_run = None;
             } else {
@@ -1970,7 +1978,8 @@ mod game {
         }
         let shop_ready = focus.is_some() && state == "foot" && !minigame && !phone_here;
         let space_pressed = held.contains(&0x20) && !k.down.get(&0x20).copied().unwrap_or(false);
-        let q_pressed = held.contains(&0x51) && !k.down.get(&0x51).copied().unwrap_or(false);
+        let prev_tab = k.shop_prev_key;
+        let q_pressed = held.contains(&prev_tab) && !k.down.get(&prev_tab).copied().unwrap_or(false);
         let shop_accept_active = || !action_active(base, 0x29E) // FEED_MESSAGE_ACCEPT is a separate dialog.
             && (action_active(base, 0x1A9) || action_active(base, 0x18C)); // GAME_MENU_ACCEPT / FRONTEND_ACCEPT
         if !shop_ready {
@@ -2221,7 +2230,7 @@ mod game {
         if now < k.shop_confirm_until {
             virt.push(0x0D); // The shop's native Enter key.
         }
-        if shop_tabs && held.contains(&0x51) {
+        if shop_tabs && held.contains(&k.shop_prev_key) {
             virt.push(0x7C); // The native previous-tab slot (F13).
         }
         if let Some(menu) = phone_menu.as_deref() {
@@ -3405,7 +3414,7 @@ mod game {
             }
             let installed_map = match hooks::install_map(base, host::hooks::game_size()) {
                 Ok(taken) => {
-                    log.line("MAP W A S D and a left-button drag pan the world map, the wheel zooms it (the map's own camera)");
+                    log.line("MAP movement keys and a left-button drag pan the world map, the wheel zooms it (the map's own camera)");
                     if taken > 0 {
                         let l = alloc::format!("MAP took {taken} map call(s) over from another mod (the host's own map mouse): truekeys drives the map");
                         log.line(&l);
@@ -3493,6 +3502,9 @@ mod game {
                 cfg_stamp: None,
                 cfg_check_at: 0,
                 keys: Vec::new(),
+                map_pan_keys: [None; 4],
+                shop_prev_key: 0x51,
+                atm_amount_keys: [0x41, 0x44],
                 down: BTreeMap::new(),
                 presses: BTreeMap::new(),
                 learns: Vec::new(),

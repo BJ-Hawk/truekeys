@@ -915,6 +915,64 @@ impl Config {
         (up != down).then_some([up, down])
     }
 
+    /// Map panning follows the resolved on-foot layout, including groups and
+    /// inherited bindings. Leave mouse gestures and explicit map actions alone.
+    pub fn map_pan_keys(&self) -> [Option<u16>; 4] {
+        let map = self.index("map");
+        self.walk_keys_where(|key| map.is_some_and(|i| self.lookup(&[i], key).is_some_and(|targets| !targets.is_empty())))
+    }
+
+    /// The on-foot walk keys (up, down, left, right), from the resolved [foot] layout.
+    pub fn walk_keys(&self) -> [Option<u16>; 4] {
+        self.walk_keys_where(|_| false)
+    }
+
+    fn walk_keys_where(&self, skip: impl Fn(u16) -> bool) -> [Option<u16>; 4] {
+        let foot = self.chain("foot", false);
+        let mut keys = [None; 4];
+        for key in self.keys() {
+            if is_mouse_button(key) || key >= WHEEL_UP || skip(key) {
+                continue;
+            }
+            for target in self.lookup(&foot, key).unwrap_or_default() {
+                let What::Action(name, _, value) = &target.what else { continue };
+                let direction = match name.as_str() {
+                    "MOVE_UP_ONLY" => 0,
+                    "MOVE_DOWN_ONLY" => 1,
+                    "MOVE_LEFT_ONLY" => 2,
+                    "MOVE_RIGHT_ONLY" => 3,
+                    "MOVE_UD" if *value != 0.0 => usize::from(*value > 0.0),
+                    "MOVE_LR" if *value != 0.0 => 2 + usize::from(*value > 0.0),
+                    _ => continue,
+                };
+                keys[direction].get_or_insert(key);
+            }
+        }
+        keys
+    }
+
+    /// The ATM amount screen's decrease / increase keys: walk left / right (A / D in the stock
+    /// layout), so a remapped layout (Q / D on AZERTY) steps the amount with its own keys.
+    pub fn atm_amount_keys(&self) -> [u16; 2] {
+        let [_, _, left, right] = self.walk_keys();
+        [left.unwrap_or(0x41), right.unwrap_or(0x44)]
+    }
+
+    /// The shop's previous-tab key: the key [menu] sends the native previous tab (F13) for,
+    /// Q in the stock file. The shop runs on foot, where [menu] isn't looked at.
+    pub fn shop_prev_tab_key(&self) -> u16 {
+        const PREV_TAB: u16 = 0x7C;
+        let Some(menu) = self.index("menu") else { return 0x51 };
+        self.keys()
+            .into_iter()
+            .filter(|&key| !is_mouse_button(key) && key < WHEEL_UP && key != PREV_TAB)
+            .find(|&key| {
+                self.lookup(&[menu], key)
+                    .is_some_and(|targets| targets.iter().any(|t| matches!(t.what, What::Key(PREV_TAB))))
+            })
+            .unwrap_or(0x51)
+    }
+
     /// Every key named anywhere (the keys worth polling).
     pub fn keys(&self) -> Vec<u16> {
         let mut v: Vec<u16> = self.sections.iter().flat_map(|s| s.binds.iter().map(|(c, _)| *c)).collect();
@@ -1043,6 +1101,39 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert_eq!(c.lookup(&foot, 0x1B).unwrap()[0].what, What::Action("FRONTEND_PAUSE".into(), None, 1.0));
         assert_eq!(c.lookup(&foot, key_code("Q").unwrap()).unwrap()[0].what, What::Pad(Pad::Button(3)));
         assert!(c.uses_pad());
+    }
+
+    #[test]
+    fn map_pan_uses_foot_directions_only() {
+        let (stock, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(stock.map_pan_keys(), [87, 83, 65, 68].map(Some));
+
+        let text = "[groups]\n@UP = MOVE_UD*-1 MOVE_UP_ONLY\n[common]\nS = MOVE_DOWN_ONLY\n[foot]\nZ = @UP\nQ = MOVE_LR*-1\nD = MOVE_RIGHT_ONLY\n[car]\nA = MOVE_LEFT_ONLY\n[menu : -]\nQ = key:F13\n[map : -]\nD =\n";
+        let (custom, notes) = Config::parse(text);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(custom.map_pan_keys(), [90, 83, 81, 68].map(Some));
+        let (reserved, _) = Config::parse(&alloc::format!("{text}Q = key:F13\n"));
+        assert_eq!(reserved.map_pan_keys(), [Some(90), Some(83), None, Some(68)]);
+    }
+
+    #[test]
+    fn shop_and_atm_keys_follow_the_layout() {
+        let (stock, _) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert_eq!(stock.atm_amount_keys(), [0x41, 0x44]);
+        assert_eq!(stock.shop_prev_tab_key(), 0x51);
+
+        // AZERTY: walk on Z Q S D, previous tab moved to A.
+        let text = "[foot]\nZ = MOVE_UP_ONLY\nQ = MOVE_LR*-1\nS = MOVE_DOWN_ONLY\nD = MOVE_LR\n[menu : -]\nA = key:F13\n";
+        let (azerty, notes) = Config::parse(text);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(azerty.atm_amount_keys(), [0x51, 0x44]);
+        assert_eq!(azerty.shop_prev_tab_key(), 0x41);
+
+        // Nothing walks left/right and no previous-tab alias: the stock keys.
+        let (bare, _) = Config::parse("[foot]\nZ = MOVE_UP_ONLY\n[menu : -]\nMouse2 = key:F13\n");
+        assert_eq!(bare.atm_amount_keys(), [0x41, 0x44]);
+        assert_eq!(bare.shop_prev_tab_key(), 0x51);
     }
 
     #[test]

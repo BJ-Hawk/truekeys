@@ -455,11 +455,12 @@ fn atm_amount_icons() -> Option<[u32; 2]> {
     let st = guard.as_mut()?;
     st.url?;
     refresh(st);
+    let walk = st.cfg.atm_amount_keys();
     let [left, right] = [
-        ("GAME_MENU_DECREASE_AMOUNT", remapped[0], b'A'),
-        ("GAME_MENU_INCREASE_AMOUNT", remapped[1], b'D'),
+        ("GAME_MENU_DECREASE_AMOUNT", remapped[0], walk[0]),
+        ("GAME_MENU_INCREASE_AMOUNT", remapped[1], walk[1]),
     ].map(|(action, moved, replacement)| {
-        let key = if moved { Some(u16::from(replacement)) } else { key_now(st, action) }?;
+        let key = if moved { Some(replacement) } else { key_now(st, action) }?;
         st.keycaps.iter().position(|&code| code == key).map(|i| icons::KEYCAP_BASE + i as u32)
     });
     Some([left?, right?])
@@ -559,7 +560,7 @@ fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
         return Some(icon);
     }
     let (tabs, accept) = truekeys_controls::runtime::shop_hints();
-    if let Some(key) = icons::shop_hint_key(action, tabs, accept) {
+    if let Some(key) = icons::shop_hint_key(action, tabs, accept, icons::shop_tab_keys(&st.cfg)) {
         return st.keycaps.iter().position(|&c| c == key).map(|i| icons::KEYCAP_BASE + i as u32);
     }
     if let Some(&c) = st.caps.get(&(String::from(action), state)) {
