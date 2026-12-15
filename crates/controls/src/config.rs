@@ -972,18 +972,6 @@ impl Config {
         [left.unwrap_or(0x41), right.unwrap_or(0x44)]
     }
 
-    /// The [native] key of GAME_MENU_ACCEPT: Space in the stock file. In-world screens (shops,
-    /// item pickers, save / load) press it for Space when a player's file still accepts elsewhere
-    /// (Enter in older files).
-    pub fn accept_key(&self) -> Option<u16> {
-        self.keybind.iter().find(|(action, _)| action == "GAME_MENU_ACCEPT").map(|&(_, key)| key)
-    }
-
-    /// Space needs the in-world helpers: the native accept is on another key.
-    pub fn space_needs_accept_alias(&self) -> bool {
-        self.accept_key().is_some_and(|key| key != 0x20)
-    }
-
     /// The shop's previous-tab key: the key [menu] sends the native previous tab (F13) for,
     /// Q in the stock file. The shop runs on foot, where [menu] isn't looked at.
     pub fn shop_prev_tab_key(&self) -> u16 {
@@ -1171,18 +1159,11 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
             let keys: Vec<u16> = stock.keybind.iter().filter(|(a, _)| a == action).map(|&(_, k)| k).collect();
             assert_eq!(keys, [0x20], "{action}");
         }
-        assert_eq!(stock.accept_key(), Some(0x20));
-        assert!(!stock.space_needs_accept_alias());
         // [menu]: Enter and the left button press the native Space.
         let menu = stock.chain("menu", false);
         for key in [0x0D, 0x01] {
             assert!(stock.lookup(&menu, key).is_some_and(|t| t.iter().any(|t| t.what == What::Key(0x20))), "{key:#x}");
         }
-
-        // A file that still accepts on Enter keeps the Space helpers.
-        let (old, _) = Config::parse("[native]\nEnter = FRONTEND_ACCEPT GAME_MENU_ACCEPT\n");
-        assert_eq!(old.accept_key(), Some(0x0D));
-        assert!(old.space_needs_accept_alias());
     }
 
     #[test]

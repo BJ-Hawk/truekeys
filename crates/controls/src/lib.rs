@@ -51,7 +51,6 @@ mod radiomenu;
 mod cable;
 mod confine;
 mod device;
-mod menu_confirm;
 mod native_host;
 mod phone_call;
 #[cfg(not(test))]
@@ -233,16 +232,6 @@ mod game {
         (0..count).map(|i| ((array + 8 * i) as *const usize).read_unaligned()).filter(|&m| ptr_ok(m)).collect()
     }
 
-    fn active_file_screen(base: usize) -> Option<crate::menu_confirm::ConfirmScreen> {
-        use crate::menu_confirm::ConfirmScreen;
-        crate::menu::file_picker_screen(base).filter(|screen| {
-            match screen {
-                ConfirmScreen::FileSlots => action_active(base, 0x18C), // FRONTEND_ACCEPT
-                ConfirmScreen::FileDialog => action_active(base, 0x29E), // FEED_MESSAGE_ACCEPT
-            }
-        })
-    }
-
     /// Whether the player's mapper has the device attached. The mapper holds 8 device slots
     /// (0x30 bytes each, from mapper+0x2530), the device id byte at +0x28 (0xFF: empty); read
     /// from the game's attach / detach (0x1441C9310 / 0x1441C9760).
@@ -404,14 +393,12 @@ mod game {
         /// Held keys that don't open [talk] until they are let go: a mouse button it binds was already
         /// held for the game when they went down.
         talk_shut: Vec<u16>,
-        picker_confirm: crate::picker::Confirm,
         picker_open: bool,
         picker_scan_at: u64,
         key_taps: Vec<(u16, u64, u64)>,
         /// Settings `<` / `>` and slider steps still to press (menu.rs), and when the next may go.
         shop_hints: (bool, bool),
         shop_scan_at: u64,
-        shop_confirm_until: u64,
         lr_queue: i32,
         lr_next: u64,
         /// Keys whose `toggle:` targets are on (the key, those targets), until pressed again or
@@ -563,8 +550,6 @@ mod game {
         /// Menu hover (menu.rs): installed, the plug-in's own pointer, menu trees dumped so far.
         menu_ok: bool,
         menu_ptr: (f32, f32),
-        pause_probe_at: u64,
-        menu_confirm: crate::menu_confirm::MenuConfirm,
         menu_on: bool,
         menu_dumps: u32,
         phone_on: bool,
@@ -2132,11 +2117,6 @@ mod game {
             }
         }
         let shop_ready = focus.is_some() && state == "foot" && !minigame && !phone_here;
-        let space_pressed = held.contains(&0x20) && !k.down.get(&0x20).copied().unwrap_or(false);
-        // The native accept key (Space in the stock file). When a player's file has it elsewhere,
-        // the in-world screens below press it for Space.
-        let accept = k.cfg.accept_key().unwrap_or(0x20);
-        let space_alias = k.cfg.space_needs_accept_alias();
         let prev_tab = k.shop_prev_key;
         let q_pressed = held.contains(&prev_tab) && !k.down.get(&prev_tab).copied().unwrap_or(false);
         let shop_accept_active = || !action_active(base, 0x29E) // FEED_MESSAGE_ACCEPT is a separate dialog.
@@ -2144,7 +2124,7 @@ mod game {
         if !shop_ready {
             k.shop_hints = (false, false);
             k.shop_scan_at = 0;
-        } else if space_pressed || q_pressed || now >= k.shop_scan_at {
+        } else if q_pressed || now >= k.shop_scan_at {
             k.shop_hints = if crate::menu::shop_open(base) {
                 (
                     action_active(base, 0x1B1) || action_active(base, 0x1C5), // GAME_MENU_TAB_LEFT[_ALT]
@@ -2161,28 +2141,15 @@ mod game {
             // In this shop context Q reaches the old Tab binding.
             held.retain(|&code| code != 0x09);
         }
-        if !shop_accept || !space_alias || held.contains(&accept) {
-            k.shop_confirm_until = 0;
-        } else if space_pressed {
-            k.shop_confirm_until = now + 65;
-        }
-        if now < k.shop_confirm_until && (!crate::menu::shop_open(base) || !shop_accept_active()) {
-            k.shop_confirm_until = 0;
-        }
-        let space = table.0[0x20] & KEY_DOWN != 0;
         let picker_ready = world && shop_ready && !shop_accept
             && !held.contains(&0xA2); // Left Ctrl cancels by default.
         if !picker_ready {
             k.picker_open = false;
             k.picker_scan_at = 0;
-        } else if now >= k.picker_scan_at || k.picker_confirm.fresh_press(space) {
+        } else if now >= k.picker_scan_at {
             k.picker_open = picker_is_active(base);
             k.picker_scan_at = now + 80;
         }
-        let picker_alias = k.picker_open && k.kb_dev < 32 && space_alias;
-        runtime::set_picker_space_hint(picker_alias);
-        let confirm_item = k.picker_confirm.update(space, picker_alias && table.0[usize::from(accept)] & KEY_DOWN == 0,
-            || picker_is_active(base));
         let phone_click = held.contains(&0x01);
         if !phone_here {
             k.phone_accept_until = 0;
@@ -2202,7 +2169,7 @@ mod game {
         };
         let phone_nav_key = phone_motion.and_then(|(dx, dy)| {
             let other_input = held.iter().any(|&code| matches!(code,
-                0x01 | 0x02 | 0x0D | 0x25..=0x28 | 0xA2 | config::WHEEL_UP | config::WHEEL_DOWN) || code == accept);
+                0x01 | 0x02 | 0x0D | 0x25..=0x28 | 0xA2 | config::WHEEL_UP | config::WHEEL_DOWN));
             k.phone_navigation.update(now, dx, dy, phone_sensitivity, !phone_was || other_input)
         });
         let phone_menu = phone_here.then(|| k.cfg.chain("menu", false));
@@ -2255,20 +2222,6 @@ mod game {
                 k.fishing_fast = false;
             }
         }
-        if focus.is_none() {
-            k.pause_probe_at = 0;
-            runtime::set_paused_hint_scan(false);
-        } else if now >= k.pause_probe_at {
-            k.pause_probe_at = now + 80;
-            runtime::set_paused_hint_scan(crate::menu::system_paused(base));
-        }
-        let file_confirm = k.menu_confirm.update(now, held.contains(&0x20), || {
-            if space_alias && focus.is_some() && own_pad && !minigame && !phone_here && !held.contains(&accept) {
-                active_file_screen(base)
-            } else {
-                None
-            }
-        });
         let aim = k.cfg.aim_key.is_some_and(|a| held.contains(&a)) && !phone_here;
         let mut chain = k.cfg.chain(state, aim);
         // A key holding the weapon wheel (Tab = pad:LB): the [wheel] section first, no aim layer.
@@ -2380,13 +2333,7 @@ mod game {
         let mut new_presses: Vec<(u16, Vec<Target>)> = Vec::new();
         // Keys the mod presses in the game's input queue this tick.
         let mut virt: Vec<u16> = phone_nav_key.into_iter().collect();
-        if file_confirm || confirm_item {
-            virt.push(accept);
-        }
         let mut weapon_ops: Vec<config::WeaponOp> = Vec::new();
-        if now < k.shop_confirm_until {
-            virt.push(accept); // The shop's native accept key.
-        }
         if shop_tabs && held.contains(&k.shop_prev_key) {
             virt.push(0x7C); // The native previous-tab slot (F13).
         }
@@ -3701,13 +3648,11 @@ mod game {
                 kb_dev: 0xFF,
                 virt_down: Vec::new(),
                 talk_shut: Vec::new(),
-                picker_confirm: Default::default(),
                 picker_open: false,
                 picker_scan_at: 0,
                 key_taps: Vec::new(),
                 shop_hints: (false, false),
                 shop_scan_at: 0,
-                shop_confirm_until: 0,
                 lr_queue: 0,
                 lr_next: 0,
                 toggled: Vec::new(),
@@ -3791,8 +3736,6 @@ mod game {
                 slots: crate::weapons::Slots::new(),
                 menu_ok,
                 menu_ptr: (0.5, 0.5),
-                pause_probe_at: 0,
-                menu_confirm: crate::menu_confirm::MenuConfirm::default(),
                 menu_on: false,
                 menu_dumps: 0,
                 phone_on: false,
@@ -3921,24 +3864,6 @@ mod game {
         pub fn pad_in_use() -> bool {
             PAD_IN_USE.load(Ordering::Relaxed)
         }
-        static PAUSED_HINT_SCAN: AtomicBool = AtomicBool::new(false);
-        pub(crate) fn set_paused_hint_scan(paused: bool) {
-            PAUSED_HINT_SCAN.store(paused, Ordering::Relaxed);
-        }
-
-        pub fn paused_hint_scan() -> bool {
-            PAUSED_HINT_SCAN.load(Ordering::Relaxed)
-        }
-
-        pub fn pause_menu_open(base: usize) -> bool {
-            crate::menu::pause_menu_open(base)
-        }
-
-        // Called from the hint resolver, which can run before the input mappings activate.
-        pub fn file_hint_action(base: usize) -> Option<&'static str> {
-            crate::menu::file_picker_screen(base).map(|screen| screen.file_hint_action())
-        }
-
         static ATM_HINTS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
         /// The ATM amount keys moved to the walk keys (`Config::atm_amount_keys`).
@@ -3949,16 +3874,6 @@ mod game {
         pub fn atm_hints() -> [bool; 2] {
             let hints = ATM_HINTS.load(Ordering::Relaxed);
             [hints & 1 != 0, hints & 2 != 0]
-        }
-
-        static PICKER_SPACE_HINT: AtomicBool = AtomicBool::new(false);
-
-        pub(crate) fn set_picker_space_hint(open: bool) {
-            PICKER_SPACE_HINT.store(open, Ordering::Relaxed);
-        }
-
-        pub fn picker_space_hint() -> bool {
-            PICKER_SPACE_HINT.load(Ordering::Relaxed)
         }
 
         static WHEEL_OPEN: AtomicBool = AtomicBool::new(false);

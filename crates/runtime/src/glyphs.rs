@@ -130,7 +130,6 @@ static GLYPHS: &[u8] = include_bytes!("../../../assets/keycaps/glyphs.bin");
 struct State {
     cfg: Config,
     ini_stamp: u64,
-    menu_space_alias: bool,
     state: &'static str,
     keycaps: Vec<u16>,
     /// (Xbox icon number, keycap icon number) for `state`.
@@ -215,7 +214,6 @@ fn refresh(st: &mut State) {
         if let Some(bytes) = fs::read(INI, 1 << 20) {
             let (cfg, notes) = Config::parse(&String::from_utf8_lossy(&bytes));
             log::line(format_args!("settings: {INI} read ({} problem lines)", notes.len()));
-            st.menu_space_alias = icons::menu_space_alias(&cfg);
             st.cfg = cfg;
             changed = true;
         }
@@ -293,13 +291,10 @@ unsafe extern "system" fn icon_list(a: usize, list: *mut u32, c: usize, d: usize
                 refresh(st);
                 n = (list.cast::<u8>().add(0x18).cast::<u32>().read() as usize).min(6);
                 let mut shown = [0u32; 6];
-                let confirm_hint = n == 1 && st.url.is_some()
-                    && (truekeys_controls::runtime::picker_space_hint() || truekeys_controls::runtime::shop_hints().1);
                 for idx in 0..n {
                     let id = list.add(idx).read();
                     saved[idx] = id;
-                    let confirm_cap = if confirm_hint { icons::picker_accept_keycap(&st.keycaps, id) } else { None };
-                    let to = confirm_cap.unwrap_or_else(|| st.map.iter().find(|(from, _)| *from == id).map_or(id, |&(_, to)| to));
+                    let to = st.map.iter().find(|(from, _)| *from == id).map_or(id, |&(_, to)| to);
                     shown[idx] = to;
                     list.add(idx).write(to);
                 }
@@ -322,7 +317,6 @@ pub unsafe fn install(base: usize) {
     let mut st = State {
         cfg: Config::parse("").0,
         ini_stamp: 0,
-        menu_space_alias: false,
         state: "menu",
         keycaps: keycap_codes(),
         map: Vec::new(),
@@ -440,18 +434,6 @@ fn log_unknown(token: &str, site: &str, found: impl core::fmt::Display) {
     }
 }
 
-/// For confirmation tokens, use the UI's current scope as the hint is built.
-fn confirm_uses_space(st: &State, action: &str) -> bool {
-    use truekeys_controls::runtime;
-    if icons::is_menu_accept(action) {
-        (st.menu_space_alias && (st.state == "menu" || runtime::pause_menu_open(game_base())))
-            || (action == "FRONTEND_ACCEPT"
-                && runtime::file_hint_action(game_base()) == Some(action))
-    } else {
-        action == "FEED_MESSAGE_ACCEPT" && runtime::file_hint_action(game_base()) == Some(action)
-    }
-}
-
 fn atm_amount_icons() -> Option<[u32; 2]> {
     let remapped = truekeys_controls::runtime::atm_hints();
     if remapped == [false; 2] {
@@ -554,11 +536,6 @@ fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
         return st.keycaps.iter().position(|&c| c == key).map(|i| icons::KEYCAP_BASE + i as u32);
     }
 
-    if (action == "GAME_MENU_ACCEPT" && truekeys_controls::runtime::picker_space_hint())
-        || confirm_uses_space(st, action)
-    {
-        return icons::space_keycap(&st.keycaps);
-    }
     let state = st.state;
     // A `layer:` section that is on (the radio menu's [radio]) decides first; a wheel notch there
     // shows the scroll wheel picture. Not cached: layers come and go.
@@ -583,8 +560,8 @@ fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
     if let Some(icon) = combined_icon(st, token) {
         return Some(icon);
     }
-    let (tabs, accept) = truekeys_controls::runtime::shop_hints();
-    if let Some(key) = icons::shop_hint_key(action, tabs, accept, icons::shop_tab_keys(&st.cfg)) {
+    let (tabs, _) = truekeys_controls::runtime::shop_hints();
+    if let Some(key) = icons::shop_hint_key(action, tabs, icons::shop_tab_keys(&st.cfg)) {
         return st.keycaps.iter().position(|&c| c == key).map(|i| icons::KEYCAP_BASE + i as u32);
     }
     if let Some(&c) = st.caps.get(&(String::from(action), state)) {
@@ -698,11 +675,6 @@ unsafe extern "system" fn button_icon(input: u32, a: u8, b: u8) -> i32 {
     let Some(st) = guard.as_ref() else { return id };
     if st.url.is_none() {
         return id;
-    }
-    if id == 30 && truekeys_controls::runtime::picker_space_hint() {
-        if let Some(keycap) = icons::picker_accept_keycap(&st.keycaps, id as u32) {
-            return keycap as i32;
-        }
     }
     let Some(&(_, mut to)) = st.map.iter().find(|(from, _)| *from == id as u32) else { return id };
     let state = st.state;
@@ -941,18 +913,7 @@ unsafe fn swap_slot(base: usize, from: usize, to: usize) -> bool {
 fn refresh_confirmation_hint(widget: usize, token: &str, fingerprint: u64, now: u64) -> bool {
     let name = token.trim_start_matches('~');
     let name = &name[..name.find(['~', '|', ',']).unwrap_or(name.len())];
-    let action = match name {
-        "INPUT_FRONTEND_ACCEPT" | "INPUTHC_0xc7b5340a" => Some("FRONTEND_ACCEPT"),
-        "INPUT_FRONTEND_RDOWN" | "INPUTHC_0x5734a944" => Some("FRONTEND_RDOWN"),
-        "INPUT_GAME_MENU_ACCEPT" | "INPUTHC_0x43dbf61f" => Some("GAME_MENU_ACCEPT"),
-        "INPUT_MAP_MENU_ACCEPT" | "INPUTHC_0x8dddc16e" => Some("MAP_MENU_ACCEPT"),
-        "INPUT_FEED_MESSAGE_ACCEPT" | "INPUTHC_0x79767699" => Some("FEED_MESSAGE_ACCEPT"),
-        _ => None,
-    };
-    let glyphs = if let Some(action) = action {
-        let Some(st) = STATE.try_lock() else { return false };
-        st.as_ref().is_some_and(|st| st.url.is_some() && confirm_uses_space(st, action)).then_some(0)
-    } else if name == LEFT_RIGHT_GROUP {
+    let glyphs = if name == LEFT_RIGHT_GROUP {
         atm_amount_icons().map(|[left, right]| left | (right << 16))
     } else {
         None
@@ -999,8 +960,7 @@ unsafe extern "system" fn hint_pre_update(w: usize, b: usize) -> u64 {
     let now = win::now_ms();
     let last = CONFIRM_HINTS_LAST_ACTIVE.load(Ordering::Relaxed);
     let atm = truekeys_controls::runtime::atm_hints();
-    let check_confirm = truekeys_controls::runtime::paused_hint_scan()
-        || atm != [false; 2]
+    let check_confirm = atm != [false; 2]
         || (last != 0 && now.saturating_sub(last) < 1_000);
     if flags & 0x600 != 0 || (!check_confirm && (count != 0 || flags & 2 != 0)) {
         return r;
