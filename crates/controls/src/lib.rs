@@ -56,6 +56,7 @@ mod phone_call;
 #[cfg(not(test))]
 mod phone_hud;
 mod phone_navigation;
+mod tap_hold;
 #[cfg_attr(test, allow(dead_code))]
 mod vodka;
 /// The native mouse look's call sites are redirected (camera.rs).
@@ -361,6 +362,8 @@ mod game {
         /// Keys whose `toggle:` targets are on (the key, those targets), until pressed again or
         /// the state changes.
         toggled: Vec<(u16, Vec<Target>)>,
+        /// Keys whose `short:` / `hold:` targets are split by press length (tap_hold.rs).
+        tap_hold: crate::tap_hold::TapHold,
         /// The world map (worldmap.rs): open last tick, when the last pan step was, the left
         /// button held on it, how far the mouse moved since (counts), whether that is a drag.
         map_open: bool,
@@ -795,6 +798,7 @@ mod game {
             );
             self.log.line(&l);
             self.keys = cfg.keys();
+            self.tap_hold.clear();
             PRESSURE_ALT.store(matches!(cfg.pressure_key, Some(0x12 | 0xA4 | 0xA5)), Ordering::Relaxed);
             crate::confine::CONFINE.store(cfg.mouse.confine_cursor, Ordering::Relaxed);
             self.cfg = cfg;
@@ -936,6 +940,8 @@ mod game {
     /// Hidden mappings (not in the action table) that belong with one action, by binding id
     /// (0x20000 + the control's index, as the F11 dump's `ctl`): they go to that action's native
     /// key instead of the arrow their D-pad source would give them.
+    /// * 0x20075: INPUT_PICKUP (on LB originally): keep on PICKUP's own native key (F21), never
+    ///   rebound to Tab by WHEELMAP.
     /// * 0x20103: INPUT_PHONE_CAMERA, not in the action table: a timed (`steps`) mapping on the
     ///   D-pad up, in the input context that holds the D-pad's long presses (with
     ///   SELECT_RADAR_MODE's). Held, it opens the Waink app; on PHONE's key, one key does the tap
@@ -945,7 +951,8 @@ mod game {
     ///   shows nearby locations), MAINTAIN_RADAR_MODE and REVEAL_HUD (a tap shows the minimap) in
     ///   other input contexts.
     /// * 0x2001D, 0x2005A: the scopes' zoom (the D-pad up / down): the wheel's, not the arrows'.
-    const HIDDEN_BY_BINDING: [(u32, &str); 7] = [
+    const HIDDEN_BY_BINDING: [(u32, &str); 8] = [
+        (0x20075, "PICKUP"),
         (0x20103, "PHONE"),
         (0x2021E, "PHONE"),
         (0x20234, "SELECT_RADAR_MODE"),
@@ -1786,6 +1793,7 @@ mod game {
                 k.toggled.clear();
                 k.log.line("TOGGLE all off (state changed)");
             }
+            k.tap_hold.clear();
         }
         // The world map (worldmap.rs): W A S D pan it, the wheel zooms it, a left-button drag pans
         // it; a left click without a drag does what [menu] says (accept: a waypoint).
@@ -2300,7 +2308,7 @@ mod game {
                 }
             }
             for t in targets {
-                if t.toggle {
+                if t.toggle || t.short || t.hold {
                     continue;
                 }
                 let (on, off) = match t.window {
@@ -2332,6 +2340,34 @@ mod game {
                     What::Key(c) => virt.push(*c),
                     _ => {}
                 }
+            }
+        }
+        let tap_hold_held: Vec<u16> = held.iter().copied().filter(|&c| !(phone_here && phone_mouse(c))).collect();
+        let tap_hold_step = k.tap_hold.step(
+            now,
+            k.cfg.hold_ms,
+            k.cfg.tap_ms,
+            focus.is_some(),
+            &tap_hold_held,
+            |c| k.down.get(&c).copied().unwrap_or(false),
+            |c| k.cfg.lookup(&chain, c),
+        );
+        for t in &tap_hold_step.held {
+            match &t.what {
+                What::Action(_, Some(id), v) => {
+                    *values.entry(*id).or_insert(0.0) += level(*v);
+                }
+                What::Pad(p) => pad(*p, &mut buttons, &mut lt, &mut rt, &mut stick),
+                What::Key(c) => virt.push(*c),
+                _ => {}
+            }
+        }
+        for (t, on, off) in tap_hold_step.fired {
+            match t.what {
+                What::Action(_, Some(id), v) => k.taps.push((id, level(v), on, off)),
+                What::Pad(p) => k.pad_taps.push((p, on, off)),
+                What::Key(c) => k.key_taps.push((c, on, off)),
+                _ => {}
             }
         }
         // The wheel's weapon cycling stays out for half a second after the weapon wheel's key is let
@@ -3202,7 +3238,17 @@ mod game {
                         What::Weapon(config::WeaponOp::Next) => String::from("weapon:next"),
                         What::Weapon(config::WeaponOp::Prev) => String::from("weapon:prev"),
                     };
-                    if t.tap { alloc::format!("tap:{w}") } else if t.toggle { alloc::format!("toggle:{w}") } else { w }
+                    if t.tap {
+                        alloc::format!("tap:{w}")
+                    } else if t.short {
+                        alloc::format!("short:{w}")
+                    } else if t.hold {
+                        alloc::format!("hold:{w}")
+                    } else if t.toggle {
+                        alloc::format!("toggle:{w}")
+                    } else {
+                        w
+                    }
                 })
                 .collect();
             let l = alloc::format!("DOWN {} in {state}{layer}: {}", config::key_name(code), sends.join(" "));
@@ -3522,6 +3568,7 @@ mod game {
                 lr_queue: 0,
                 lr_next: 0,
                 toggled: Vec::new(),
+                tap_hold: crate::tap_hold::TapHold::default(),
                 map_open: false,
                 map_pan_run: None,
                 map_step_ms: 0,
