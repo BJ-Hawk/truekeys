@@ -471,6 +471,12 @@ mod tests {
         assert_eq!(a("passenger", "VEH_SELECT_PREV_WEAPON"), key_code("WheelUp"));
         assert_eq!(a("passenger", "VEH_SELECT_NEXT_WEAPON"), key_code("WheelDown"));
         assert_eq!(a("foot", "SWITCH_SHOULDER"), key_code("X"));
+        // Dropped-weapon pickup (F21) and interact / loot / carry (F22) both still display [E].
+        for action in ["PICKUP", "LOOT", "LOOT2", "CONTEXT", "CONTEXT_Y", "DYNAMIC_SCENARIO", "TALK"] {
+            assert_eq!(a("foot", action), key_code("E"), "{action}");
+        }
+        assert_eq!(a("foot", "PROMPT_PAGE_NEXT"), key_code("Q"));
+        assert_eq!(a("car", "CONTEXT"), key_code("E"));
         assert_eq!(a("foot", "MOVE_UD"), None);
         assert_eq!(a("foot", "NOT_AN_ACTION"), None);
         let caps = [key_code("Space").unwrap(), key_code("W").unwrap()];

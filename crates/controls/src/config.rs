@@ -83,7 +83,11 @@ pub const LEVEL: f32 = f32::INFINITY;
 pub struct Target {
     pub what: What,
     pub tap: bool,
-    /// `tap(from-to):` ms after the press; (0, 0) = `tap:` (from the press for tap_ms).
+    /// `short:` / `short(from-to):`: fires on key release if released before `hold_ms`.
+    pub short: bool,
+    /// `hold:`: held continuously once the key has been held for at least `hold_ms`.
+    pub hold: bool,
+    /// `tap(from-to):` ms after the press, or `short(from-to):` ms after release; (0, 0) = tap_ms.
     pub window: (u32, u32),
     /// `toggle:`: one press turns it on, the next off (off too when the player's state changes).
     pub toggle: bool,
@@ -193,6 +197,7 @@ pub struct Config {
     pub sections: Vec<Section>,
     pub aim_key: Option<u16>,
     pub tap_ms: u64,
+    pub hold_ms: u64,
     pub wheel_ms: u64,
     pub wheel_gap_ms: u64,
     /// `host_pad = ignore`: while the plug-in is on, the pad input the host gives the game (its
@@ -255,7 +260,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, wheel_ms: 120, wheel_gap_ms: 130, host_pad: HostPad::Auto, log_reads: false, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
+        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, hold_ms: 220, wheel_ms: 120, wheel_gap_ms: 130, host_pad: HostPad::Auto, log_reads: false, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
     }
 }
 
@@ -381,8 +386,8 @@ pub fn is_mouse_button(code: u16) -> bool {
 
 fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Target>) -> Result<(), String> {
     if let Some(w) = word.strip_prefix("toggle:") {
-        if w.starts_with("tap") || w.starts_with("toggle:") {
-            return Err(alloc::format!("toggle: and tap: don't combine ({word})"));
+        if w.starts_with("tap") || w.starts_with("short") || w.starts_with("hold:") || w.starts_with("toggle:") {
+            return Err(alloc::format!("toggle: does not combine with tap:/short:/hold: ({word})"));
         }
         let start = out.len();
         parse_target(w, groups, out)?;
@@ -394,7 +399,7 @@ fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Targ
     if let Some(step) = word.strip_prefix("level:") {
         let d = step.trim_start_matches('+').parse::<f32>().ok().filter(|d| d.is_finite() && *d != 0.0 && d.abs() <= 1.0);
         let d = d.ok_or_else(|| alloc::format!("bad level step in {word} (level:+0.05 or level:-0.05)"))?;
-        out.push(Target { what: What::Level(d), tap: false, window: (0, 0), toggle: false });
+        out.push(Target { what: What::Level(d), tap: false, short: false, hold: false, window: (0, 0), toggle: false });
         return Ok(());
     }
     if let Some(w) = word.strip_prefix("weapon:") {
@@ -406,28 +411,40 @@ fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Targ
                 _ => return Err(alloc::format!("bad weapon target {word} (weapon:1 to weapon:9, weapon:next, weapon:prev)")),
             },
         };
-        out.push(Target { what: What::Weapon(op), tap: false, window: (0, 0), toggle: false });
+        out.push(Target { what: What::Weapon(op), tap: false, short: false, hold: false, window: (0, 0), toggle: false });
         return Ok(());
     }
     if let Some(name) = word.strip_prefix("layer:") {
         if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-') {
             return Err(alloc::format!("bad layer name in {word}"));
         }
-        out.push(Target { what: What::Layer(name.to_ascii_lowercase()), tap: false, window: (0, 0), toggle: false });
+        out.push(Target { what: What::Layer(name.to_ascii_lowercase()), tap: false, short: false, hold: false, window: (0, 0), toggle: false });
         return Ok(());
     }
-    let (tap, window, word) = if let Some(w) = word.strip_prefix("tap:") {
-        (true, (0, 0), w)
-    } else if let Some((times, w)) = word.strip_prefix("tap(").and_then(|r| r.split_once("):")) {
-        let bad = || alloc::format!("bad tap times in {word} (tap(from-to): in ms, from < to)");
+    let parse_window = |times: &str, kind: &str| -> Result<(u32, u32), String> {
+        let bad = || alloc::format!("bad {kind} times in {word} ({kind}(from-to): in ms, from < to)");
         let (from, to) = times.split_once('-').ok_or_else(bad)?;
         let (from, to) = (from.trim().parse::<u32>().map_err(|_| bad())?, to.trim().parse::<u32>().map_err(|_| bad())?);
         if from >= to {
             return Err(bad());
         }
-        (true, (from, to), w)
+        Ok((from, to))
+    };
+    let (tap, short, hold, window, word) = if let Some(w) = word.strip_prefix("tap:") {
+        (true, false, false, (0, 0), w)
+    } else if let Some((times, w)) = word.strip_prefix("tap(").and_then(|r| r.split_once("):")) {
+        (true, false, false, parse_window(times, "tap")?, w)
+    } else if let Some(w) = word.strip_prefix("short:") {
+        (false, true, false, (0, 0), w)
+    } else if let Some((times, w)) = word.strip_prefix("short(").and_then(|r| r.split_once("):")) {
+        (false, true, false, parse_window(times, "short")?, w)
+    } else if let Some(w) = word.strip_prefix("hold:") {
+        if w.starts_with("tap") || w.starts_with("short") || w.starts_with("hold:") || w.starts_with("toggle:") {
+            return Err(alloc::format!("hold: does not combine with tap:/short:/toggle: ({word})"));
+        }
+        (false, false, true, (0, 0), w)
     } else {
-        (false, (0, 0), word)
+        (false, false, false, (0, 0), word)
     };
     if let Some(g) = word.strip_prefix('@') {
         let list = groups
@@ -435,13 +452,21 @@ fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Targ
             .find(|(n, _)| n.eq_ignore_ascii_case(g))
             .ok_or_else(|| alloc::format!("unknown group @{g}"))?;
         for t in &list.1 {
-            out.push(Target { what: t.what.clone(), tap: tap || t.tap, window: if tap { window } else { t.window }, toggle: t.toggle });
+            let timed = tap || short;
+            out.push(Target {
+                what: t.what.clone(),
+                tap: tap || t.tap,
+                short: short || t.short,
+                hold: hold || t.hold,
+                window: if timed { window } else { t.window },
+                toggle: t.toggle,
+            });
         }
         return Ok(());
     }
     if let Some(kname) = word.strip_prefix("key:") {
         let code = key_code(kname).ok_or_else(|| alloc::format!("unknown key {kname}"))?;
-        out.push(Target { what: What::Key(code), tap, window, toggle: false });
+        out.push(Target { what: What::Key(code), tap, short, hold, window, toggle: false });
         return Ok(());
     }
     if let Some(p) = word.strip_prefix("pad:") {
@@ -449,7 +474,7 @@ fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Targ
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(p))
             .ok_or_else(|| alloc::format!("unknown pad input {p}"))?;
-        out.push(Target { what: What::Pad(pad.1), tap, window, toggle: false });
+        out.push(Target { what: What::Pad(pad.1), tap, short, hold, window, toggle: false });
         return Ok(());
     }
     let (name, value) = match word.split_once('*') {
@@ -461,7 +486,7 @@ fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Targ
     if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
         return Err(alloc::format!("bad action name {word}"));
     }
-    out.push(Target { what: What::Action(name.to_ascii_uppercase(), None, value), tap, window, toggle: false });
+    out.push(Target { what: What::Action(name.to_ascii_uppercase(), None, value), tap, short, hold, window, toggle: false });
     Ok(())
 }
 
@@ -610,6 +635,7 @@ impl Config {
             "aim_key" if value.is_empty() => self.aim_key = None,
             "aim_key" => self.aim_key = Some(key_code(value).ok_or_else(|| alloc::format!("unknown key {value}"))?),
             "tap_ms" => self.tap_ms = ms()?,
+            "hold_ms" => self.hold_ms = ms()?,
             "wheel_ms" => self.wheel_ms = ms()?,
             "wheel_gap_ms" => self.wheel_gap_ms = ms()?,
             // Gone (the throttle level is the pressure meter now, which stays where it is set);
@@ -889,6 +915,7 @@ impl Config {
     pub fn holds_wheel(targets: &[Target]) -> bool {
         targets.iter().any(|t| {
             !t.tap
+                && !t.short
                 && match &t.what {
                     What::Pad(p) => *p == Pad::Button(0x2),
                     What::Key(_) | What::Layer(_) | What::Level(_) | What::Weapon(_) => false,
@@ -1382,7 +1409,8 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
             assert!(t.iter().any(|t| matches!(&t.what, What::Layer(n) if n == "talk")), "{state}");
         }
         for state in ["heli", "plane"] {
-            assert!(c.lookup(&c.chain(state, false), e).is_none_or(|t| t.is_empty()), "{state}: no talk layer");
+            let has_talk = c.lookup(&c.chain(state, false), e).is_some_and(|t| t.iter().any(|t| matches!(&t.what, What::Layer(n) if n == "talk")));
+            assert!(!has_talk, "{state}: no talk layer");
         }
         let talk = c.with_layer(c.chain("car", false), "talk");
         for k in ["Mouse1", "Mouse2"] {
@@ -1463,6 +1491,36 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert!(c.mouse.no_coast && !c.mouse.menu_hover && !c.mouse.menu_click_on_item);
         assert_eq!(c.mouse.menu_pointer_speed, 2.0);
         assert_eq!(c.mouse.phone_navigation_sensitivity, 0.33);
+    }
+
+    #[test]
+    fn short_and_hold_parse_and_foot_e_splits_pickup_from_carry() {
+        let (c, notes) = Config::parse("[options]\nhold_ms = 250\n[foot]\nE = short:key:F21 short(115-195):key:F22 hold:key:F22\n");
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(c.hold_ms, 250);
+        let t = c.lookup(&c.chain("foot", false), key_code("E").unwrap()).unwrap();
+        assert_eq!(t.len(), 3);
+        assert_eq!((t[0].short, t[0].hold, t[0].window, &t[0].what), (true, false, (0, 0), &What::Key(key_code("F21").unwrap())));
+        assert_eq!((t[1].short, t[1].hold, t[1].window, &t[1].what), (true, false, (115, 195), &What::Key(key_code("F22").unwrap())));
+        assert_eq!((t[2].short, t[2].hold, t[2].window, &t[2].what), (false, true, (0, 0), &What::Key(key_code("F22").unwrap())));
+        let (_, notes) = Config::parse("[foot]\nE = short(200-100):key:F21 hold:tap:JUMP toggle:short:key:F21\n");
+        assert_eq!(notes.len(), 3, "{notes:?}");
+
+        // Default bindings: PICKUP (LB) and carry/loot/interact (Y / D-pad right) use separate
+        // spare native keys F21 / F22, PROMPT_PAGE_NEXT is on Q (on-foot RB), and [foot] E splits
+        // short press vs hold cleanly.
+        let (def, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert!(notes.is_empty(), "{notes:?}");
+        let on = |a: &str| -> Vec<u16> { def.keybind.iter().filter(|(n, _)| n == a).map(|&(_, k)| k).collect() };
+        assert_eq!(on("PICKUP"), [key_code("F21").unwrap()]);
+        for a in ["CONTEXT", "CONTEXT_Y", "LOOT", "LOOT2", "TALK", "DYNAMIC_SCENARIO"] {
+            assert_eq!(on(a), [key_code("F22").unwrap()], "{a}");
+        }
+        assert_eq!(on("PROMPT_PAGE_NEXT"), [key_code("Q").unwrap()]);
+        let foot_e = def.lookup(&def.chain("foot", false), key_code("E").unwrap()).expect("[foot] E");
+        assert!(foot_e.iter().any(|t| t.short && t.what == What::Key(key_code("F21").unwrap())));
+        assert!(foot_e.iter().any(|t| t.hold && t.what == What::Key(key_code("F22").unwrap())));
+        assert!(!foot_e.iter().any(|t| t.hold && t.what == What::Key(key_code("F21").unwrap())));
     }
 
     #[test]
