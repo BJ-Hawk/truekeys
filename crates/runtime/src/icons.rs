@@ -71,7 +71,8 @@ pub const BUTTONS: &[(u32, Pad, &str)] = &[
     (15, Pad::LeftStick(1.0, 0.0), "LS_RIGHT"),
 ];
 
-/// These actions share the menu's native Enter key, independently of the host pad preset.
+/// These actions share the menu's native accept key (Space in the stock file; Enter in older
+/// files), independently of the host pad preset.
 pub fn is_menu_accept(action: &str) -> bool {
     matches!(action, "FRONTEND_ACCEPT" | "FRONTEND_RDOWN" | "GAME_MENU_ACCEPT" | "MAP_MENU_ACCEPT")
 }
@@ -500,7 +501,14 @@ mod tests {
         assert_eq!(k("foot", "RB"), key_code("Q"));
         let a = |state: &str, action: &str| key_for_action(&c, state, action);
         assert_eq!(a("foot", "GAME_MENU_CANCEL"), key_code("LCtrl"));
-        assert_eq!(a("foot", "GAME_MENU_ACCEPT"), key_code("Enter"));
+        // Every accept prompt reads Space, in menus and in in-world screens (ATM, shops, pickers).
+        for state in ["foot", "car", "menu"] {
+            for action in ["FRONTEND_ACCEPT", "GAME_MENU_ACCEPT", "FRONTEND_RDOWN", "MAP_MENU_ACCEPT",
+                "FEED_MESSAGE_ACCEPT", "PHONE_NOTIFICATION_ACCEPT", "SKIP_CUTSCENE"]
+            {
+                assert_eq!(a(state, action), key_code("Space"), "{state} {action}");
+            }
+        }
         assert_eq!(a("foot", "HUD_QUICK_SELECT_NEXT_WHEEL"), key_code("Mouse2"));
         assert_eq!(a("foot", "HUD_QUICK_SELECT_QUICK_USE_SECONDARY"), key_code("F"));
         assert_eq!(a("foot", "PHONE"), key_code("N"));

@@ -972,6 +972,18 @@ impl Config {
         [left.unwrap_or(0x41), right.unwrap_or(0x44)]
     }
 
+    /// The [native] key of GAME_MENU_ACCEPT: Space in the stock file. In-world screens (shops,
+    /// item pickers, save / load) press it for Space when a player's file still accepts elsewhere
+    /// (Enter in older files).
+    pub fn accept_key(&self) -> Option<u16> {
+        self.keybind.iter().find(|(action, _)| action == "GAME_MENU_ACCEPT").map(|&(_, key)| key)
+    }
+
+    /// Space needs the in-world helpers: the native accept is on another key.
+    pub fn space_needs_accept_alias(&self) -> bool {
+        self.accept_key().is_some_and(|key| key != 0x20)
+    }
+
     /// The shop's previous-tab key: the key [menu] sends the native previous tab (F13) for,
     /// Q in the stock file. The shop runs on foot, where [menu] isn't looked at.
     pub fn shop_prev_tab_key(&self) -> u16 {
@@ -1148,6 +1160,29 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         let (bare, _) = Config::parse("[foot]\nZ = MOVE_UP_ONLY\n[menu : -]\nMouse2 = key:F13\n");
         assert_eq!(bare.atm_amount_keys(), [0x41, 0x44]);
         assert_eq!(bare.shop_prev_tab_key(), 0x51);
+    }
+
+    #[test]
+    fn space_is_the_stock_accept_key() {
+        let (stock, _) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        for action in ["FRONTEND_ACCEPT", "GAME_MENU_ACCEPT", "FRONTEND_RDOWN", "MAP_MENU_ACCEPT", "FEED_MESSAGE_ACCEPT",
+            "PHONE_NOTIFICATION_ACCEPT", "SKIP_CUTSCENE"]
+        {
+            let keys: Vec<u16> = stock.keybind.iter().filter(|(a, _)| a == action).map(|&(_, k)| k).collect();
+            assert_eq!(keys, [0x20], "{action}");
+        }
+        assert_eq!(stock.accept_key(), Some(0x20));
+        assert!(!stock.space_needs_accept_alias());
+        // [menu]: Enter and the left button press the native Space.
+        let menu = stock.chain("menu", false);
+        for key in [0x0D, 0x01] {
+            assert!(stock.lookup(&menu, key).is_some_and(|t| t.iter().any(|t| t.what == What::Key(0x20))), "{key:#x}");
+        }
+
+        // A file that still accepts on Enter keeps the Space helpers.
+        let (old, _) = Config::parse("[native]\nEnter = FRONTEND_ACCEPT GAME_MENU_ACCEPT\n");
+        assert_eq!(old.accept_key(), Some(0x0D));
+        assert!(old.space_needs_accept_alias());
     }
 
     #[test]

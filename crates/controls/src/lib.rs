@@ -2136,6 +2136,10 @@ mod game {
         }
         let shop_ready = focus.is_some() && state == "foot" && !minigame && !phone_here;
         let space_pressed = held.contains(&0x20) && !k.down.get(&0x20).copied().unwrap_or(false);
+        // The native accept key (Space in the stock file). When a player's file has it elsewhere,
+        // the in-world screens below press it for Space.
+        let accept = k.cfg.accept_key().unwrap_or(0x20);
+        let space_alias = k.cfg.space_needs_accept_alias();
         let prev_tab = k.shop_prev_key;
         let q_pressed = held.contains(&prev_tab) && !k.down.get(&prev_tab).copied().unwrap_or(false);
         let shop_accept_active = || !action_active(base, 0x29E) // FEED_MESSAGE_ACCEPT is a separate dialog.
@@ -2160,7 +2164,7 @@ mod game {
             // In this shop context Q reaches the old Tab binding.
             held.retain(|&code| code != 0x09);
         }
-        if !shop_accept || held.contains(&0x0D) {
+        if !shop_accept || !space_alias || held.contains(&accept) {
             k.shop_confirm_until = 0;
         } else if space_pressed {
             k.shop_confirm_until = now + 65;
@@ -2169,7 +2173,6 @@ mod game {
             k.shop_confirm_until = 0;
         }
         let space = table.0[0x20] & KEY_DOWN != 0;
-        let enter = 0x0D;
         let picker_ready = world && shop_ready && !shop_accept
             && !held.contains(&0xA2); // Left Ctrl cancels by default.
         if !picker_ready {
@@ -2179,10 +2182,9 @@ mod game {
             k.picker_open = picker_is_active(base);
             k.picker_scan_at = now + 80;
         }
-        let picker_alias = k.picker_open && k.kb_dev < 32
-            && k.cfg.keybind.iter().any(|(action, code)| action == "GAME_MENU_ACCEPT" && *code == enter);
+        let picker_alias = k.picker_open && k.kb_dev < 32 && space_alias;
         runtime::set_picker_space_hint(picker_alias);
-        let confirm_item = k.picker_confirm.update(space, picker_alias && table.0[usize::from(enter)] & KEY_DOWN == 0,
+        let confirm_item = k.picker_confirm.update(space, picker_alias && table.0[usize::from(accept)] & KEY_DOWN == 0,
             || picker_is_active(base));
         let phone_click = held.contains(&0x01);
         if !phone_here {
@@ -2203,7 +2205,7 @@ mod game {
         };
         let phone_nav_key = phone_motion.and_then(|(dx, dy)| {
             let other_input = held.iter().any(|&code| matches!(code,
-                0x01 | 0x02 | 0x0D | 0x25..=0x28 | 0xA2 | config::WHEEL_UP | config::WHEEL_DOWN));
+                0x01 | 0x02 | 0x0D | 0x25..=0x28 | 0xA2 | config::WHEEL_UP | config::WHEEL_DOWN) || code == accept);
             k.phone_navigation.update(now, dx, dy, phone_sensitivity, !phone_was || other_input)
         });
         let phone_menu = phone_here.then(|| k.cfg.chain("menu", false));
@@ -2264,7 +2266,7 @@ mod game {
             runtime::set_paused_hint_scan(crate::menu::system_paused(base));
         }
         let file_confirm = k.menu_confirm.update(now, held.contains(&0x20), || {
-            if focus.is_some() && own_pad && !minigame && !phone_here && !held.contains(&0x0D) {
+            if space_alias && focus.is_some() && own_pad && !minigame && !phone_here && !held.contains(&accept) {
                 active_file_screen(base)
             } else {
                 None
@@ -2382,11 +2384,11 @@ mod game {
         // Keys the mod presses in the game's input queue this tick.
         let mut virt: Vec<u16> = phone_nav_key.into_iter().collect();
         if file_confirm || confirm_item {
-            virt.push(enter);
+            virt.push(accept);
         }
         let mut weapon_ops: Vec<config::WeaponOp> = Vec::new();
         if now < k.shop_confirm_until {
-            virt.push(0x0D); // The shop's native Enter key.
+            virt.push(accept); // The shop's native accept key.
         }
         if shop_tabs && held.contains(&k.shop_prev_key) {
             virt.push(0x7C); // The native previous-tab slot (F13).
