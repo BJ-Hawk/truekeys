@@ -2018,10 +2018,14 @@ mod game {
         }
         let seen = hooks::MINIGAME_FRAME.load(Ordering::Relaxed);
         let frame = hooks::learn::frame();
-        let watch = state == "foot" && runtime::MEDITATION_GAUGES.lock().watching(frame, k.meditation);
-        hooks::learn::set_tracking(hooks::learn::MEDITATION_READS, watch);
-        let meditation = watch && hooks::learn::read_within(crate::meditation::RIGHT_X, 6)
-            && hooks::learn::read_within(crate::meditation::RIGHT_Y, 6);
+        for (slot, axis) in hooks::MEDITATION_STATES.iter().zip(crate::meditation::AXES) {
+            let ptr = if state == "foot" { unsafe { hooks::action_state(base, axis) }.unwrap_or(0) } else { 0 };
+            slot.store(ptr, Ordering::Relaxed);
+        }
+        let axis_frame = hooks::MEDITATION_FRAME.load(Ordering::Relaxed);
+        let meditation = state == "foot" && runtime::MEDITATION_GAUGES.lock().active(
+            frame, k.meditation, axis_frame != 0 && frame.wrapping_sub(axis_frame) <= 6,
+        );
         if meditation != k.meditation {
             k.meditation = meditation;
             k.mg_ptr = (0.0, 0.0);
@@ -3904,8 +3908,8 @@ mod game {
         pub(super) static MEDITATION_GAUGES: host::lock::Lock<crate::meditation::Gauges> =
             host::lock::Lock::new(crate::meditation::Gauges::new());
 
-        pub fn note_axis_gauges(component: usize, left: Option<&str>, right: Option<&str>) {
-            MEDITATION_GAUGES.lock().observe(component, left, right, hooks::learn::frame());
+        pub fn note_axis_gauge(component: usize, slot: usize, token: Option<&str>) {
+            MEDITATION_GAUGES.lock().observe(component, slot, token, hooks::learn::frame());
         }
 
         pub fn note_trigger_hint() {
