@@ -893,6 +893,38 @@ impl Config {
         None
     }
 
+    /// Map panning follows the resolved on-foot layout, including groups and
+    /// inherited bindings. Leave mouse gestures and explicit map actions alone.
+    pub fn map_pan_keys(&self) -> [Option<u16>; 4] {
+        let foot = self.chain("foot", false);
+        let map = self.index("map");
+        let mut keys = [None; 4];
+        for key in self.keys() {
+            if is_mouse_button(key) || key >= WHEEL_UP {
+                continue;
+            }
+            if let Some(i) = map {
+                if self.lookup(&[i], key).is_some_and(|targets| !targets.is_empty()) {
+                    continue;
+                }
+            }
+            for target in self.lookup(&foot, key).unwrap_or_default() {
+                let What::Action(name, _, value) = &target.what else { continue };
+                let direction = match name.as_str() {
+                    "MOVE_UP_ONLY" => 0,
+                    "MOVE_DOWN_ONLY" => 1,
+                    "MOVE_LEFT_ONLY" => 2,
+                    "MOVE_RIGHT_ONLY" => 3,
+                    "MOVE_UD" if *value != 0.0 => usize::from(*value > 0.0),
+                    "MOVE_LR" if *value != 0.0 => 2 + usize::from(*value > 0.0),
+                    _ => continue,
+                };
+                keys[direction].get_or_insert(key);
+            }
+        }
+        keys
+    }
+
     /// Every key named anywhere (the keys worth polling).
     pub fn keys(&self) -> Vec<u16> {
         let mut v: Vec<u16> = self.sections.iter().flat_map(|s| s.binds.iter().map(|(c, _)| *c)).collect();
@@ -1021,6 +1053,20 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert_eq!(c.lookup(&foot, 0x1B).unwrap()[0].what, What::Action("FRONTEND_PAUSE".into(), None, 1.0));
         assert_eq!(c.lookup(&foot, key_code("Q").unwrap()).unwrap()[0].what, What::Pad(Pad::Button(3)));
         assert!(c.uses_pad());
+    }
+
+    #[test]
+    fn map_pan_uses_foot_directions_only() {
+        let (stock, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(stock.map_pan_keys(), [87, 83, 65, 68].map(Some));
+
+        let text = "[groups]\n@UP = MOVE_UD*-1 MOVE_UP_ONLY\n[common]\nS = MOVE_DOWN_ONLY\n[foot]\nZ = @UP\nQ = MOVE_LR*-1\nD = MOVE_RIGHT_ONLY\n[car]\nA = MOVE_LEFT_ONLY\n[menu : -]\nQ = key:F13\n[map : -]\nD =\n";
+        let (custom, notes) = Config::parse(text);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(custom.map_pan_keys(), [90, 83, 81, 68].map(Some));
+        let (reserved, _) = Config::parse(&alloc::format!("{text}Q = key:F13\n"));
+        assert_eq!(reserved.map_pan_keys(), [Some(90), Some(83), None, Some(68)]);
     }
 
     #[test]
