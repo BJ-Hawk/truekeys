@@ -69,10 +69,21 @@ static REGISTER_RAW_INPUT_DEVICES: Lazy = Lazy::new("user32.dll", "RegisterRawIn
 static GET_MESSAGE_W: Lazy = Lazy::new("user32.dll", "GetMessageW");
 static GET_RAW_INPUT_DEVICE_LIST: Lazy = Lazy::new("user32.dll", "GetRawInputDeviceList");
 static GET_RAW_INPUT_DEVICE_INFO_W: Lazy = Lazy::new("user32.dll", "GetRawInputDeviceInfoW");
+static WINE_GET_VERSION: Lazy = Lazy::new("ntdll.dll", "wine_get_version");
 
 /// Whether a PlayStation controller is connected: a gamepad of Sony's among Windows' raw input
-/// devices. False where the host has no such list, or hides the controller from the game.
+/// devices, or on Linux (PengVIn, Wine) among the kernel's HID devices. False where the host
+/// hides the controller.
 pub fn sony_pad_connected() -> bool {
+    if sony_pad_in_windows_list() {
+        return true;
+    }
+    // PengVIn has no Windows device list; Wine's may show a mapped controller under another maker.
+    // Both run on Linux, where the kernel's own list has it (system calls: never on Windows).
+    (crate::native::on() || WINE_GET_VERSION.get() != 0) && crate::native::os::sony_pad_in_sysfs()
+}
+
+fn sony_pad_in_windows_list() -> bool {
     let (list, info) = (GET_RAW_INPUT_DEVICE_LIST.get(), GET_RAW_INPUT_DEVICE_INFO_W.get());
     if list == 0 || info == 0 {
         return false;

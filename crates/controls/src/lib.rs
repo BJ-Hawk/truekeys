@@ -1867,8 +1867,12 @@ mod game {
                 k.wheel_queue = 0;
             }
             runtime::set_pad_in_use(pad_mode);
-            if pad_mode && runtime::pad_is_playstation() {
-                k.log.line("DEVICE a PlayStation controller is connected: prompts show its buttons");
+            if pad_mode {
+                k.log.line(if runtime::pad_is_playstation() {
+                    "DEVICE a PlayStation controller is connected: prompts show its buttons"
+                } else {
+                    "DEVICE no PlayStation controller found: prompts keep the game's Xbox buttons"
+                });
             }
             // The slow work changes the lists: now, in this frame.
             runtime::slow_now();
