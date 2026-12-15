@@ -294,8 +294,7 @@ unsafe extern "system" fn icon_list(a: usize, list: *mut u32, c: usize, d: usize
                 n = (list.cast::<u8>().add(0x18).cast::<u32>().read() as usize).min(6);
                 let mut shown = [0u32; 6];
                 let confirm_hint = n == 1 && st.url.is_some()
-                    && (truekeys_controls::runtime::picker_space_hint() || truekeys_controls::runtime::shop_hints().1
-                        || truekeys_controls::runtime::atm_hints().0);
+                    && (truekeys_controls::runtime::picker_space_hint() || truekeys_controls::runtime::shop_hints().1);
                 for idx in 0..n {
                     let id = list.add(idx).read();
                     saved[idx] = id;
@@ -444,9 +443,6 @@ fn log_unknown(token: &str, site: &str, found: impl core::fmt::Display) {
 /// For confirmation tokens, use the UI's current scope as the hint is built.
 fn confirm_uses_space(st: &State, action: &str) -> bool {
     use truekeys_controls::runtime;
-    if action == "GAME_MENU_ACCEPT" && runtime::atm_screen(game_base()).is_some() {
-        return true;
-    }
     if icons::is_menu_accept(action) {
         (st.menu_space_alias && (st.state == "menu" || runtime::pause_menu_open(game_base())))
             || (action == "FRONTEND_ACCEPT"
@@ -457,7 +453,7 @@ fn confirm_uses_space(st: &State, action: &str) -> bool {
 }
 
 fn atm_amount_icons() -> Option<[u32; 2]> {
-    let (_, remapped) = truekeys_controls::runtime::atm_hints();
+    let remapped = truekeys_controls::runtime::atm_hints();
     if remapped == [false; 2] {
         return None;
     }
@@ -1004,7 +1000,7 @@ unsafe extern "system" fn hint_pre_update(w: usize, b: usize) -> u64 {
     let last = CONFIRM_HINTS_LAST_ACTIVE.load(Ordering::Relaxed);
     let atm = truekeys_controls::runtime::atm_hints();
     let check_confirm = truekeys_controls::runtime::paused_hint_scan()
-        || atm.0 || atm.1 != [false; 2]
+        || atm != [false; 2]
         || (last != 0 && now.saturating_sub(last) < 1_000);
     if flags & 0x600 != 0 || (!check_confirm && (count != 0 || flags & 2 != 0)) {
         return r;

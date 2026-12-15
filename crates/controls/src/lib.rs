@@ -208,7 +208,9 @@ mod game {
         unsafe { mappings(base, id) }.into_iter().any(|mapping| crate::peek::r8(mapping + 0x41) == 1)
     }
 
-    const ATM_CONFIRM: (usize, u16, u16) = (0x1A9, 0x0D, 0x20); // GAME_MENU_ACCEPT, Enter -> Space
+    /// GAME_MENU_ACCEPT. The ATM accepts on its [native] key (Space in the stock file), as every
+    /// other screen does: nothing moves it there.
+    const GAME_MENU_ACCEPT: usize = 0x1A9;
     /// GAME_MENU_DECREASE_AMOUNT (Left) / GAME_MENU_INCREASE_AMOUNT (Right) -> the walk left /
     /// right keys (A / D in the stock layout).
     fn atm_amount_targets(keys: [u16; 2]) -> [(usize, u16, u16); 2] {
@@ -1305,10 +1307,6 @@ mod game {
             // SAFETY: a flag byte in the mapped image.
             let rebind_pending = unsafe { ((base_now + MAPPER + 0x2788) as *const u8).read_volatile() } != 0;
             let atm_screen = crate::menu::atm_screen(base_now);
-            if atm_screen.is_some() {
-                want.insert(ATM_CONFIRM.0, ATM_CONFIRM.2);
-                want_combo.remove(&ATM_CONFIRM.0);
-            }
             let mut remap_atm = |(id, original, replacement)| {
                 if want.get(&id) != Some(&original) || want_combo.contains_key(&id) {
                     return false;
@@ -1318,7 +1316,7 @@ mod game {
             };
             let mut atm_amount = [false; 2];
             if atm_screen == Some(crate::menu::AtmScreen::Amount) && !rebind_pending
-                && action_active(base_now, ATM_CONFIRM.0)
+                && action_active(base_now, GAME_MENU_ACCEPT)
                 && atm_amount_targets(k.atm_amount_keys).iter().all(|&(id, _, _)| action_active(base_now, id))
             {
                 atm_amount = atm_amount_targets(k.atm_amount_keys).map(&mut remap_atm);
@@ -1563,7 +1561,6 @@ mod game {
                 }
                 let is_bound = |(id, _, key)| k.keybound.get(&id).is_some_and(|(vk, lists)| *vk == key && !lists.is_empty());
                 runtime::set_atm_hints(
-                    atm_screen.is_some() && is_bound(ATM_CONFIRM),
                     [0, 1].map(|i| atm_amount[i] && is_bound(atm_amount_targets(k.atm_amount_keys)[i])),
                 );
                 if changed {
@@ -3942,17 +3939,16 @@ mod game {
             crate::menu::file_picker_screen(base).map(|screen| screen.file_hint_action())
         }
 
-        pub use crate::menu::atm_screen;
-
         static ATM_HINTS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
-        pub(crate) fn set_atm_hints(confirm: bool, amount: [bool; 2]) {
-            ATM_HINTS.store(u8::from(confirm) | (u8::from(amount[0]) << 1) | (u8::from(amount[1]) << 2), Ordering::Relaxed);
+        /// The ATM amount keys moved to the walk keys (`Config::atm_amount_keys`).
+        pub(crate) fn set_atm_hints(amount: [bool; 2]) {
+            ATM_HINTS.store(u8::from(amount[0]) | (u8::from(amount[1]) << 1), Ordering::Relaxed);
         }
 
-        pub fn atm_hints() -> (bool, [bool; 2]) {
+        pub fn atm_hints() -> [bool; 2] {
             let hints = ATM_HINTS.load(Ordering::Relaxed);
-            (hints & 1 != 0, [hints & 2 != 0, hints & 4 != 0])
+            [hints & 1 != 0, hints & 2 != 0]
         }
 
         static PICKER_SPACE_HINT: AtomicBool = AtomicBool::new(false);
