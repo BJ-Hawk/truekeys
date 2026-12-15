@@ -288,7 +288,8 @@ unsafe extern "system" fn icon_list(a: usize, list: *mut u32, c: usize, d: usize
                 n = (list.cast::<u8>().add(0x18).cast::<u32>().read() as usize).min(6);
                 let mut shown = [0u32; 6];
                 let confirm_hint = n == 1 && st.url.is_some()
-                    && (truekeys_controls::runtime::picker_space_hint() || truekeys_controls::runtime::shop_hints().1);
+                    && (truekeys_controls::runtime::picker_space_hint() || truekeys_controls::runtime::shop_hints().1
+                        || truekeys_controls::runtime::atm_hints().0);
                 for idx in 0..n {
                     let id = list.add(idx).read();
                     saved[idx] = id;
@@ -431,15 +432,12 @@ fn log_unknown(token: &str, site: &str, found: impl core::fmt::Display) {
     }
 }
 
-fn atm_confirm_cap(st: &State, action: &str) -> Option<u32> {
-    if action != "GAME_MENU_ACCEPT" { return None; }
-    let key = truekeys_controls::runtime::atm_confirm_key(game_base(), &st.cfg.keybind)?;
-    st.keycaps.iter().position(|&vk| vk == key).map(|i| icons::KEYCAP_BASE + i as u32)
-}
-
 /// For confirmation tokens, use the UI's current scope as the hint is built.
 fn confirm_uses_space(st: &State, action: &str) -> bool {
     use truekeys_controls::runtime;
+    if action == "GAME_MENU_ACCEPT" && runtime::atm_screen(game_base()).is_some() {
+        return true;
+    }
     if icons::is_menu_accept(action) {
         (st.menu_space_alias && (st.state == "menu" || runtime::pause_menu_open(game_base())))
             || (action == "FRONTEND_ACCEPT"
@@ -532,9 +530,6 @@ fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
         return st.keycaps.iter().position(|&c| c == key).map(|i| icons::KEYCAP_BASE + i as u32);
     }
 
-    if let Some(cap) = atm_confirm_cap(st, action) {
-        return Some(cap);
-    }
     if (action == "GAME_MENU_ACCEPT" && truekeys_controls::runtime::picker_space_hint())
         || confirm_uses_space(st, action)
     {
@@ -923,9 +918,7 @@ fn refresh_confirmation_hint(widget: usize, token: &str, fingerprint: u64, now: 
     };
     let glyphs = if let Some(action) = action {
         let Some(st) = STATE.try_lock() else { return false };
-        st.as_ref().filter(|st| st.url.is_some()).and_then(|st| {
-            atm_confirm_cap(st, action).or_else(|| confirm_uses_space(st, action).then_some(0))
-        })
+        st.as_ref().is_some_and(|st| st.url.is_some() && confirm_uses_space(st, action)).then_some(0)
     } else if name == LEFT_RIGHT_GROUP {
         atm_amount_icons().map(|[left, right]| left | (right << 16))
     } else {
@@ -974,7 +967,7 @@ unsafe extern "system" fn hint_pre_update(w: usize, b: usize) -> u64 {
     let last = CONFIRM_HINTS_LAST_ACTIVE.load(Ordering::Relaxed);
     let atm = truekeys_controls::runtime::atm_hints();
     let check_confirm = truekeys_controls::runtime::paused_hint_scan()
-        || atm.0.is_some() || atm.1 != [false; 2]
+        || atm.0 || atm.1 != [false; 2]
         || (last != 0 && now.saturating_sub(last) < 1_000);
     if flags & 0x600 != 0 || (!check_confirm && (count != 0 || flags & 2 != 0)) {
         return r;

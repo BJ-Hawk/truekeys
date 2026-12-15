@@ -1236,11 +1236,11 @@ mod game {
             // Not while the game has a full rebind pending (it would replace the mappings).
             // SAFETY: a flag byte in the mapped image.
             let rebind_pending = unsafe { ((base_now + MAPPER + 0x2788) as *const u8).read_volatile() } != 0;
-            // Only override the stock keys while the ATM has focus. A custom [native]
-            // binding stays in charge, and the same actions retain their keys elsewhere.
-            let focused_atm = (!rebind_pending && action_active(base_now, ATM_CONFIRM.0))
-                .then(|| crate::menu::atm_screen(base_now)).flatten();
-            let atm_screen = focused_atm.filter(|_| ATM_AMOUNT.iter().all(|&(id, _, _)| action_active(base_now, id)));
+            let atm_screen = crate::menu::atm_screen(base_now);
+            if atm_screen.is_some() {
+                want.insert(ATM_CONFIRM.0, ATM_CONFIRM.2);
+                want_combo.remove(&ATM_CONFIRM.0);
+            }
             let mut remap_atm = |(id, original, replacement)| {
                 if want.get(&id) != Some(&original) || want_combo.contains_key(&id) {
                     return false;
@@ -1248,9 +1248,11 @@ mod game {
                 want.insert(id, replacement);
                 true
             };
-            if atm_screen.is_some() { remap_atm(ATM_CONFIRM); }
             let mut atm_amount = [false; 2];
-            if atm_screen == Some(crate::menu::AtmScreen::Amount) {
+            if atm_screen == Some(crate::menu::AtmScreen::Amount) && !rebind_pending
+                && action_active(base_now, ATM_CONFIRM.0)
+                && ATM_AMOUNT.iter().all(|&(id, _, _)| action_active(base_now, id))
+            {
                 atm_amount = ATM_AMOUNT.map(&mut remap_atm);
             }
             let mut changed = false;
@@ -1469,10 +1471,8 @@ mod game {
                     k.log.line(&l);
                 }
                 let is_bound = |(id, _, key)| k.keybound.get(&id).is_some_and(|(vk, lists)| *vk == key && !lists.is_empty());
-                let confirm_key = focused_atm.and_then(|_| k.keybound.get(&ATM_CONFIRM.0))
-                    .and_then(|(key, lists)| (!lists.is_empty()).then_some(*key));
                 runtime::set_atm_hints(
-                    confirm_key,
+                    atm_screen.is_some() && is_bound(ATM_CONFIRM),
                     [0, 1].map(|i| atm_amount[i] && is_bound(ATM_AMOUNT[i])),
                 );
                 if changed {
@@ -3724,30 +3724,17 @@ mod game {
             crate::menu::file_picker_screen(base).map(|screen| screen.file_hint_action())
         }
 
-        // The operation screen can build its prompt before the next binding update.
-        pub fn atm_confirm_key(base: usize, bindings: &[(String, u16)]) -> Option<u16> {
-            atm_hints().0.or_else(|| {
-                if crate::menu::atm_screen(base) != Some(crate::menu::AtmScreen::Operation) {
-                    return None;
-                }
-                let mut keys = bindings.iter().filter(|(action, _)| action == "GAME_MENU_ACCEPT");
-                let (_, key) = keys.next()?;
-                if keys.next().is_some() { return None; }
-                Some(if *key == ATM_CONFIRM.1 { ATM_CONFIRM.2 } else { *key })
-            })
+        pub use crate::menu::atm_screen;
+
+        static ATM_HINTS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+        pub(crate) fn set_atm_hints(confirm: bool, amount: [bool; 2]) {
+            ATM_HINTS.store(u8::from(confirm) | (u8::from(amount[0]) << 1) | (u8::from(amount[1]) << 2), Ordering::Relaxed);
         }
 
-        static ATM_HINTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-
-        pub(crate) fn set_atm_hints(confirm: Option<u16>, amount: [bool; 2]) {
-            ATM_HINTS.store((u32::from(confirm.unwrap_or(0)) << 2)
-                | u32::from(amount[0]) | (u32::from(amount[1]) << 1), Ordering::Relaxed);
-        }
-
-        pub fn atm_hints() -> (Option<u16>, [bool; 2]) {
+        pub fn atm_hints() -> (bool, [bool; 2]) {
             let hints = ATM_HINTS.load(Ordering::Relaxed);
-            let key = (hints >> 2) as u16;
-            ((key != 0).then_some(key), [hints & 1 != 0, hints & 2 != 0])
+            (hints & 1 != 0, [hints & 2 != 0, hints & 4 != 0])
         }
 
         static PICKER_SPACE_HINT: AtomicBool = AtomicBool::new(false);

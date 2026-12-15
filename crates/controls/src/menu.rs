@@ -399,7 +399,7 @@ pub enum AtmScreen {
     Amount,
 }
 
-/// Identifies the focused ATM screen from its layout and controls.
+/// Identifies the ATM screen from its layout and controls.
 pub fn atm_screen(base: usize) -> Option<AtmScreen> {
     for system in &SYSTEMS {
         let ui = system.load(Ordering::Acquire);
@@ -407,17 +407,17 @@ pub fn atm_screen(base: usize) -> Option<AtmScreen> {
             continue;
         }
         let entries = stack(ui);
-        let [(1, screens)] = entries.as_slice() else { continue };
+        let Some((1, screens)) = entries.first() else { continue };
         let wrapper = r64(*screens);
         if !ptr(wrapper) || r8(wrapper + 8) != 0 {
             continue;
         }
         let node = r64(wrapper);
-        if !obj(base, node) || r64(node) != base + 0x061B_9F10 || !focus_active(node) {
+        if !obj(base, node) || r64(node) != base + 0x061B_9F10 {
             continue;
         }
         let Some(root) = widget_of(r64(node + 0x30)) else { continue };
-        if !visible(base, root) || r64(root) != base + 0x0631_00A0 || r32(root + 0x16C) != 6 {
+        if !obj(base, root) || r64(root) != base + 0x0631_00A0 || r32(root + 0x16C) != 6 {
             continue;
         }
         let children = r64(root + 0x170);
@@ -426,20 +426,19 @@ pub fn atm_screen(base: usize) -> Option<AtmScreen> {
         }
         let operation = r64(children + 16);
         let panel = r64(children + 24);
-        if !visible(base, operation) || !visible(base, panel) || r64(panel) != base + 0x0631_0470 {
+        if !obj(base, operation) || !obj(base, panel) || r64(panel) != base + 0x0631_0470 {
             continue;
         }
         match r64(operation).checked_sub(base) {
-            Some(0x0631_0470) if r32(node + 0x1A8) == 4
-                && (2..6).all(|i| {
-                    let button = r64(children + 8 * i);
-                    obj(base, button) && r64(button) == base + 0x0631_0470
-                }) => return Some(AtmScreen::Operation),
-            Some(0x0631_AD00) if r32(node + 0x1A8) == 3 && r32(panel + 0x16C) == 2 => {
+            Some(0x0631_0470) if (2..6).all(|i| {
+                let button = r64(children + 8 * i);
+                obj(base, button) && r64(button) == base + 0x0631_0470
+            }) => return Some(AtmScreen::Operation),
+            Some(0x0631_AD00) if r32(panel + 0x16C) == 2 => {
                 let panel_children = r64(panel + 0x170);
                 if !ptr(panel_children) { continue; }
                 let amount_panel = r64(panel_children + 8);
-                if !visible(base, amount_panel) || r64(amount_panel) != base + 0x0631_00A0
+                if !obj(base, amount_panel) || r64(amount_panel) != base + 0x0631_00A0
                     || r32(amount_panel + 0x16C) != 7
                 {
                     continue;
@@ -447,7 +446,7 @@ pub fn atm_screen(base: usize) -> Option<AtmScreen> {
                 let controls = r64(amount_panel + 0x170);
                 if ptr(controls) && [3, 6].into_iter().all(|i| {
                     let arrow = r64(controls + 8 * i);
-                    visible(base, arrow) && r64(arrow) == base + 0x0619_DBA0
+                    obj(base, arrow) && r64(arrow) == base + 0x0619_DBA0
                 }) {
                     return Some(AtmScreen::Amount);
                 }
