@@ -207,10 +207,6 @@ mod game {
         unsafe { mappings(base, id) }.into_iter().any(|mapping| crate::peek::r8(mapping + 0x41) == 1)
     }
 
-    const SHOP_VERTICAL: [(usize, u16, u16); 2] = [
-        (0x1AD, 0x26, 0x57), // GAME_MENU_UP
-        (0x1AE, 0x28, 0x53), // GAME_MENU_DOWN
-    ];
     const ATM_CONFIRM: (usize, u16, u16) = (0x1A9, 0x0D, 0x20); // GAME_MENU_ACCEPT, Enter -> Space
     const ATM_AMOUNT: [(usize, u16, u16); 2] = [
         (0x1C9, 0x25, 0x41), // GAME_MENU_DECREASE_AMOUNT, Left -> A
@@ -359,6 +355,7 @@ mod game {
         /// Settings `<` / `>` and slider steps still to press (menu.rs), and when the next may go.
         shop_hints: (bool, bool),
         shop_scan_at: u64,
+        shop_throttle_key: Option<u16>,
         shop_confirm_until: u64,
         lr_queue: i32,
         lr_next: u64,
@@ -1246,21 +1243,17 @@ mod game {
                 && action_active(base_now, ATM_CONFIRM.0)
                 && ATM_AMOUNT.iter().all(|&(id, _, _)| action_active(base_now, id)))
                 .then(|| crate::menu::atm_screen(base_now)).flatten();
-            let mut remap_stock = |(id, original, replacement)| {
+            let mut remap_atm = |(id, original, replacement)| {
                 if want.get(&id) != Some(&original) || want_combo.contains_key(&id) {
                     return false;
                 }
                 want.insert(id, replacement);
                 true
             };
-            let car_shop = k.state == "car" && k.shop_hints != (false, false) && !rebind_pending;
-            if car_shop {
-                for binding in SHOP_VERTICAL { remap_stock(binding); }
-            }
-            let atm_confirm = atm_screen.is_some() && remap_stock(ATM_CONFIRM);
+            let atm_confirm = atm_screen.is_some() && remap_atm(ATM_CONFIRM);
             let mut atm_amount = [false; 2];
             if atm_screen == Some(crate::menu::AtmScreen::Amount) {
-                atm_amount = ATM_AMOUNT.map(&mut remap_stock);
+                atm_amount = ATM_AMOUNT.map(&mut remap_atm);
             }
             let mut changed = false;
             let (mut fresh, mut again) = (0u32, 0u32);
@@ -1478,7 +1471,6 @@ mod game {
                     k.log.line(&l);
                 }
                 let is_bound = |(id, _, key)| k.keybound.get(&id).is_some_and(|(vk, lists)| *vk == key && !lists.is_empty());
-                runtime::SHOP_WS.store(car_shop && SHOP_VERTICAL.into_iter().all(is_bound), Ordering::Relaxed);
                 runtime::set_atm_hints(
                     atm_confirm && is_bound(ATM_CONFIRM),
                     [0, 1].map(|i| atm_amount[i] && is_bound(ATM_AMOUNT[i])),
@@ -1984,9 +1976,16 @@ mod game {
             && (action_active(base, 0x1A9) || action_active(base, 0x18C)); // GAME_MENU_ACCEPT / FRONTEND_ACCEPT
         if !shop_ready {
             k.shop_hints = (false, false);
+            k.shop_throttle_key = None;
             k.shop_scan_at = 0;
         } else if space_pressed || q_pressed || now >= k.shop_scan_at {
-            k.shop_hints = if crate::menu::shop_open(base) {
+            let open = crate::menu::shop_open(base);
+            k.shop_throttle_key = if open && state == "car" && (action_active(base, 0x0A5) || action_active(base, 0x125)) {
+                k.cfg.menu_extra_alias()
+            } else {
+                None
+            };
+            k.shop_hints = if open {
                 (
                     action_active(base, 0x1B1) || action_active(base, 0x1C5), // GAME_MENU_TAB_LEFT[_ALT]
                     shop_accept_active(),
@@ -1997,7 +1996,11 @@ mod game {
             k.shop_scan_at = now + 80;
         }
         let (shop_tabs, shop_accept) = k.shop_hints;
-        runtime::set_shop_hints(shop_tabs, shop_accept);
+        let rev_key = k.shop_throttle_key.filter(|_| state == "car" && (shop_tabs || shop_accept));
+        runtime::set_shop_hints(shop_tabs, shop_accept, rev_key);
+        // Consume the menu alias here so a rev does not also open the wheel or forward the buy key.
+        let rev = rev_key.is_some_and(|key| held.contains(&key));
+        if let Some(key) = rev_key { held.retain(|&code| code != key); }
         if shop_tabs {
             // In this shop context Q reaches the old Tab binding.
             held.retain(|&code| code != 0x09);
@@ -2113,14 +2116,17 @@ mod game {
             }
         });
         let aim = k.cfg.aim_key.is_some_and(|a| held.contains(&a)) && !phone_here;
-        let mut chain = k.cfg.chain(state, aim);
+        // The shop uses the same navigation as on foot, including the stick axes on WASD.
+        let car_shop = state == "car" && (shop_tabs || shop_accept);
+        let binding_state = if car_shop { "foot" } else { state };
+        let mut chain = k.cfg.chain(binding_state, aim);
         // A key holding the weapon wheel (Tab = pad:LB): the [wheel] section first, no aim layer.
         let wheel_key = held.iter().any(|&c| {
             k.cfg.lookup(&chain, c).is_some_and(Config::holds_wheel)
                 || k.cfg.keybind.iter().any(|(n, kc)| *kc == c && n == "OPEN_WHEEL_MENU")
         });
         if wheel_key {
-            chain = k.cfg.with_wheel(k.cfg.chain(state, false));
+            chain = k.cfg.with_wheel(k.cfg.chain(binding_state, false));
             k.wheel_key_ms = now;
         }
         runtime::set_wheel_open(wheel_key);
@@ -2198,21 +2204,9 @@ mod game {
 
         // Add up what the held keys drive.
         let mut values: BTreeMap<usize, f32> = BTreeMap::new();
-        // In a car shop the selector still reads the on-foot menu axis. Copy only
-        // that action, respecting remapped keys and explicit car bindings.
-        if state == "car" && (shop_tabs || shop_accept) {
-            let foot = k.cfg.chain("foot", false);
-            for &code in &held {
-                for target in k.cfg.lookup(&foot, code).unwrap_or_default() {
-                    if let (What::Action(name, Some(id), value), false, false) = (&target.what, target.tap, target.toggle) {
-                        if name == "GAME_MENU_LEFT_AXIS_X" && !k.cfg.lookup(&chain, code).unwrap_or_default()
-                            .iter().any(|t| matches!(&t.what, What::Action(_, Some(other), _) if other == id))
-                        {
-                            *values.entry(*id).or_insert(0.0) += *value;
-                        }
-                    }
-                }
-            }
+        if rev {
+            values.insert(0x0A5, k.throttle); // VEH_ACCELERATE
+            values.insert(0x125, k.throttle); // VEH_CAR_ACCELERATE
         }
         let mut buttons = 0u32;
         let (mut lt, mut rt) = (0.0f32, 0.0f32);
@@ -3543,6 +3537,7 @@ mod game {
                 key_taps: Vec::new(),
                 shop_hints: (false, false),
                 shop_scan_at: 0,
+                shop_throttle_key: None,
                 shop_confirm_until: 0,
                 lr_queue: 0,
                 lr_next: 0,
@@ -3700,16 +3695,15 @@ mod game {
         use super::*;
         use core::sync::atomic::{AtomicBool, AtomicU64};
 
-        pub(super) static SHOP_WS: AtomicBool = AtomicBool::new(false);
+        static SHOP_HINTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-        pub fn shop_ws() -> bool {
-            SHOP_WS.load(Ordering::Relaxed)
+        pub(crate) fn set_shop_hints(tabs: bool, accept: bool, throttle: Option<u16>) {
+            SHOP_HINTS.store(u32::from(tabs) | (u32::from(accept) << 1) | (u32::from(throttle.unwrap_or(0)) << 2), Ordering::Relaxed);
         }
 
-        static SHOP_HINTS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
-
-        pub(crate) fn set_shop_hints(tabs: bool, accept: bool) {
-            SHOP_HINTS.store(u8::from(tabs) | (u8::from(accept) << 1), Ordering::Relaxed);
+        pub fn shop_throttle_key() -> Option<u16> {
+            let key = (SHOP_HINTS.load(Ordering::Relaxed) >> 2) as u16;
+            (key != 0).then_some(key)
         }
 
         pub fn shop_hints() -> (bool, bool) {

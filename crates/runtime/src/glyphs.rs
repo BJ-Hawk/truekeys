@@ -84,7 +84,6 @@ const W_SCROLL_ICON: u32 = 2002;
 const ARROWS_LR_ICON: u32 = 2003;
 /// The Up and Down arrow keycaps side by side (EXTRA 2009).
 const ARROWS_UD_ICON: u32 = 2009;
-const SHOP_WS_ICON: u32 = 2010;
 const LEFT_RIGHT_GROUP: &str = "INPUTHC_0x7f725989";
 /// Both mouse buttons on one mouse (EXTRA 2004): a prompt asking for two actions that are the
 /// left and the right button (the gym's lift: LT + RT).
@@ -295,7 +294,6 @@ unsafe extern "system" fn icon_list(a: usize, list: *mut u32, c: usize, d: usize
                     saved[idx] = id;
                     let confirm_cap = if confirm_hint { icons::picker_accept_keycap(&st.keycaps, id) } else { None };
                     let to = confirm_cap.unwrap_or_else(|| st.map.iter().find(|(from, _)| *from == id).map_or(id, |&(_, to)| to));
-                    let to = car_shop_cap(st, id).unwrap_or(to);
                     shown[idx] = to;
                     list.add(idx).write(to);
                 }
@@ -524,6 +522,11 @@ fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
     if icons::is_pool_cue_axis(action) {
         return Some(MOUSE_ICON);
     }
+    if matches!(action, "VEH_ACCELERATE" | "VEH_CAR_ACCELERATE") {
+        if let Some(key) = truekeys_controls::runtime::shop_throttle_key() {
+            return st.keycaps.iter().position(|&vk| vk == key).map(|i| icons::KEYCAP_BASE + i as u32);
+        }
+    }
     let near_table = st.state == "foot" && truekeys_controls::runtime::pool_near();
     if let Some(shown) = icons::pool_pull_action(action, near_table) {
         let key = key_now(st, shown)?;
@@ -537,6 +540,11 @@ fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
         return icons::space_keycap(&st.keycaps);
     }
     let state = st.state;
+    if state == "car" {
+        if let Some(key) = icons::shop_hint_key(action, truekeys_controls::runtime::shop_hints().0, false) {
+            return st.keycaps.iter().position(|&c| c == key).map(|i| icons::KEYCAP_BASE + i as u32);
+        }
+    }
     // A `layer:` section that is on (the radio menu's [radio]) decides first; a wheel notch there
     // shows the scroll wheel picture. Not cached: layers come and go.
     let layers: Vec<&str> = st.cfg.sections.iter().map(|s| s.name.as_str()).filter(|n| truekeys_controls::runtime::layer_on(n)).collect();
@@ -659,16 +667,6 @@ unsafe extern "system" fn icon_resolve(this: usize, token: *const u8, list: *mut
     }
 }
 
-fn car_shop_cap(st: &State, id: u32) -> Option<u32> {
-    if id == ARROWS_UD_ICON {
-        return truekeys_controls::runtime::shop_ws().then_some(SHOP_WS_ICON);
-    }
-    if st.state != "car" { return None; }
-    let action = match id { 34 => "FRONTEND_LB", 36 => "FRONTEND_RB", _ => return None };
-    let key = icons::shop_hint_key(action, truekeys_controls::runtime::shop_hints().0, false)?;
-    st.keycaps.iter().position(|&vk| vk == key).map(|i| icons::KEYCAP_BASE + i as u32)
-}
-
 /// The builder's "controller input -> button icon": the game's icon, then the keycap the current
 /// state's map gives that button (as the prompt lists get), so a list built here shows keys too.
 unsafe extern "system" fn button_icon(input: u32, a: u8, b: u8) -> i32 {
@@ -688,7 +686,6 @@ unsafe extern "system" fn button_icon(input: u32, a: u8, b: u8) -> i32 {
             return keycap as i32;
         }
     }
-    if let Some(cap) = car_shop_cap(st, id as u32) { return cap as i32; }
     let Some(&(_, mut to)) = st.map.iter().find(|(from, _)| *from == id as u32) else { return id };
     let state = st.state;
     // The throttle key (W, whose wheel sets the level): "W + wheel" on the prompts built here (the
@@ -928,7 +925,16 @@ fn refresh_confirmation_hint(widget: usize, token: &str, fingerprint: u64, now: 
         "INPUT_FEED_MESSAGE_ACCEPT" | "INPUTHC_0x79767699" => Some("FEED_MESSAGE_ACCEPT"),
         _ => None,
     };
-    let glyphs = if let Some(action) = action {
+    let shop_tab = matches!(name, "INPUT_GAME_MENU_TAB_LEFT" | "INPUTHC_0xcbd5b26e"
+        | "INPUT_GAME_MENU_TAB_RIGHT" | "INPUTHC_0x110ad1d2"
+        | "INPUT_GAME_MENU_TAB_LEFT_ALT" | "INPUTHC_0x56b16645"
+        | "INPUT_GAME_MENU_TAB_RIGHT_ALT" | "INPUTHC_0xe4530f9e");
+    let glyphs = if shop_tab {
+        truekeys_controls::runtime::shop_hints().0.then_some(0)
+    } else if matches!(name, "INPUT_VEH_ACCELERATE" | "INPUTHC_0x5b9fd4e2"
+        | "INPUT_VEH_CAR_ACCELERATE" | "INPUTHC_0xb9f544b0") {
+        truekeys_controls::runtime::shop_throttle_key().map(u32::from)
+    } else if let Some(action) = action {
         let Some(st) = STATE.try_lock() else { return false };
         st.as_ref().is_some_and(|st| st.url.is_some() && confirm_uses_space(st, action)).then_some(0)
     } else if name == LEFT_RIGHT_GROUP {
@@ -979,6 +985,7 @@ unsafe extern "system" fn hint_pre_update(w: usize, b: usize) -> u64 {
     let last = CONFIRM_HINTS_LAST_ACTIVE.load(Ordering::Relaxed);
     let atm = truekeys_controls::runtime::atm_hints();
     let check_confirm = truekeys_controls::runtime::paused_hint_scan()
+        || truekeys_controls::runtime::shop_hints().0 || truekeys_controls::runtime::shop_throttle_key().is_some()
         || atm.0 || atm.1 != [false; 2]
         || (last != 0 && now.saturating_sub(last) < 1_000);
     if flags & 0x600 != 0 || (!check_confirm && (count != 0 || flags & 2 != 0)) {
