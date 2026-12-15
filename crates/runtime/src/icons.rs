@@ -215,6 +215,19 @@ pub fn key_for_action(cfg: &Config, state: &str, action: &str) -> Option<u16> {
         }
     }
     let native = cfg.keybind.iter().find(|(n, _)| n == action).map(|&(_, k)| k)?;
+    // The observation sequence keeps the passenger state. Mirror the
+    // conditional wheel route for its zoom prompts, without relabelling
+    // regular passenger controls or the player's custom wheel bindings.
+    if state == "passenger" && action.starts_with("SNIPER_ZOOM_") {
+        if let Some([up, down]) = cfg.binocular_keys(&cfg.chain(state, false)) {
+            if native == up {
+                return Some(crate::config::WHEEL_UP);
+            }
+            if native == down {
+                return Some(crate::config::WHEEL_DOWN);
+            }
+        }
+    }
     if state == "menu" && native == 0x0D && is_menu_accept(action) && menu_space_alias(cfg) {
         return Some(0x20);
     }
@@ -454,6 +467,10 @@ mod tests {
         // Through a spare key, pressed while aiming: the wheel zooms a scope, X switches shoulder.
         assert_eq!(a("foot", "SNIPER_ZOOM_IN_SECONDARY"), key_code("WheelUp"));
         assert_eq!(a("foot", "SNIPER_ZOOM_OUT_SECONDARY"), key_code("WheelDown"));
+        assert_eq!(a("passenger", "SNIPER_ZOOM_IN_SECONDARY"), key_code("WheelUp"));
+        assert_eq!(a("passenger", "SNIPER_ZOOM_OUT_SECONDARY"), key_code("WheelDown"));
+        assert_eq!(a("passenger", "VEH_SELECT_PREV_WEAPON"), key_code("WheelUp"));
+        assert_eq!(a("passenger", "VEH_SELECT_NEXT_WEAPON"), key_code("WheelDown"));
         assert_eq!(a("foot", "SWITCH_SHOULDER"), key_code("X"));
         assert_eq!(a("foot", "MOVE_UD"), None);
         assert_eq!(a("foot", "NOT_AN_ACTION"), None);

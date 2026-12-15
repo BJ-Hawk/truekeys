@@ -893,6 +893,28 @@ impl Config {
         None
     }
 
+    /// When a passenger has the stock inherited vehicle wheel, borrow the
+    /// native zoom keys for the binoculars. Preserve explicit unbinds, user
+    /// overrides and all other wheel targets. Do not send the scope's extra tap.
+    pub fn binocular_keys(&self, chain: &[usize]) -> Option<[u16; 2]> {
+        let direction = |wheel, inherited: &str, zoom: &str| {
+            if self.binds_in("passenger", wheel) {
+                return None;
+            }
+            let [target] = self.lookup(chain, wheel)? else { return None };
+            if target.tap || target.toggle || !matches!(&target.what, What::Action(a, _, v) if a == inherited && *v == 1.0) {
+                return None;
+            }
+            let (_, key) = self.keybind.iter().find(|(a, _)| a == zoom)?;
+            // Only reuse spare keys dedicated to zoom. A shared key would also
+            // trigger its other native actions each time the wheel turns.
+            ((0x7C..=0x87).contains(key) && self.keybind.iter().all(|(a, k)| k != key || a.starts_with("SNIPER_ZOOM_"))).then_some(*key)
+        };
+        let up = direction(WHEEL_UP, "VEH_SELECT_PREV_WEAPON", "SNIPER_ZOOM_IN_SECONDARY")?;
+        let down = direction(WHEEL_DOWN, "VEH_SELECT_NEXT_WEAPON", "SNIPER_ZOOM_OUT_SECONDARY")?;
+        (up != down).then_some([up, down])
+    }
+
     /// Every key named anywhere (the keys worth polling).
     pub fn keys(&self) -> Vec<u16> {
         let mut v: Vec<u16> = self.sections.iter().flat_map(|s| s.binds.iter().map(|(c, _)| *c)).collect();
