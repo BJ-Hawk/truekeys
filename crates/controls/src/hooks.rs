@@ -420,7 +420,6 @@ pub mod learn {
     pub const RADIO_READS: u32 = 16;
     pub const POOL_READS: u32 = 32;
     pub const PHONE_READS: u32 = 64;
-    pub const MEDITATION_READS: u32 = 128;
     pub const BINOCULAR_READS: u32 = 256;
 
     pub fn set_tracking(mask: u32, enabled: bool) {
@@ -448,8 +447,7 @@ pub mod learn {
     pub fn read(state: usize, tracking: u32) {
         if let Some(id) = id_of(state) {
             let binoculars = tracking & BINOCULAR_READS != 0 && crate::scope::watches_action(id);
-            let meditation = tracking & MEDITATION_READS != 0 && matches!(id, crate::meditation::RIGHT_X | crate::meditation::RIGHT_Y);
-            if meditation || binoculars || tracking & LOG_READS != 0 || crate::fishing::watches_action(id) || crate::meter::watches_action(id) || crate::cable::watches_action(id) || crate::radiomenu::watches_action(id) || crate::pool::watches_action(id) || crate::phone_call::watches_action(id) {
+            if binoculars || tracking & LOG_READS != 0 || crate::fishing::watches_action(id) || crate::meter::watches_action(id) || crate::cable::watches_action(id) || crate::radiomenu::watches_action(id) || crate::pool::watches_action(id) || crate::phone_call::watches_action(id) {
                 READ[id].store(frame(), Ordering::Relaxed);
             }
         }
@@ -975,6 +973,8 @@ pub fn install_auto_center(base: usize, size: usize) -> Result<usize, String> {
 // The lockpick minigames (slim jim, hotwire, snap gun) read the LOCKPICK_* / SNAPGUN_* stick
 // actions; any read of one of them stamps the frame, so the step knows a minigame is open (mouse = virtual right stick).
 pub static MINIGAME_STATES: [AtomicUsize; 8] = [const { AtomicUsize::new(0) }; 8];
+pub static MEDITATION_STATES: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+pub static MEDITATION_FRAME: AtomicU32 = AtomicU32::new(0);
 pub static MINIGAME_FRAME: AtomicU32 = AtomicU32::new(0);
 /// cable.rs: the state of the action it starts from, and the frame that was last read in.
 pub static CABLE_STATE: AtomicUsize = AtomicUsize::new(0);
@@ -990,6 +990,9 @@ fn minigame_seen(state: usize) {
     }
     if POOL_STATE.load(Ordering::Relaxed) == state {
         POOL_FRAME.store(learn::frame(), Ordering::Relaxed);
+    }
+    if MEDITATION_STATES.iter().any(|s| s.load(Ordering::Relaxed) == state) {
+        MEDITATION_FRAME.store(learn::frame(), Ordering::Relaxed);
     }
     for s in &MINIGAME_STATES {
         if s.load(Ordering::Relaxed) == state {

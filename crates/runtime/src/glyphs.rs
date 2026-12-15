@@ -831,7 +831,7 @@ unsafe extern "system" fn gauge_icon(gauges: usize, slot: u8, icon: u32) {
 
 unsafe fn gauge_key(base: usize, component: usize, slot: usize, icon: u32) -> Option<u32> {
     let tokens = [gauge_token(base, component, 0), gauge_token(base, component, 1)];
-    truekeys_controls::runtime::note_axis_gauges(component, tokens[0].as_deref(), tokens[1].as_deref());
+    truekeys_controls::runtime::note_axis_gauge(component, slot, tokens[slot].as_deref());
     let token = tokens[slot].as_deref()?;
     let other = tokens[1 - slot].as_deref().and_then(token_action).unwrap_or_default();
     let action = token_action(token);
@@ -845,7 +845,10 @@ unsafe fn gauge_key(base: usize, component: usize, slot: usize, icon: u32) -> Op
         refresh(st);
         match &action {
             Some(a) => {
-                let meter = st.cfg.pressure_key.is_some() && st.cfg.pressure_actions.iter().any(|p| p == a);
+                // The mouse-way pictures only while the triggers are split: meditation's hold of
+                // both shows the plain buttons.
+                let meter = st.cfg.pressure_key.is_some() && st.cfg.pressure_actions.iter().any(|p| p == a)
+                    && truekeys_controls::runtime::split_triggers();
                 let pair = if meter { trigger_pair_icon(a, &other, key_now(st, a)) } else { None };
                 pair.or_else(|| keycap_for(st, a, token))
             }
