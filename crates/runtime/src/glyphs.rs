@@ -80,6 +80,8 @@ const MOUSE_ICON: u32 = 26;
 const RIGHT_SCROLL_ICON: u32 = 2001;
 /// W held + the wheel (EXTRA 2002): the throttle level's key.
 const W_SCROLL_ICON: u32 = 2002;
+/// Z held + the wheel (EXTRA 2010): the same on AZERTY.
+const Z_SCROLL_ICON: u32 = 2010;
 /// The Left and Right arrow keycaps side by side (EXTRA 2003).
 const ARROWS_LR_ICON: u32 = 2003;
 /// The Up and Down arrow keycaps side by side (EXTRA 2009).
@@ -215,6 +217,7 @@ fn refresh(st: &mut State) {
             let (cfg, notes) = Config::parse(&String::from_utf8_lossy(&bytes));
             log::line(format_args!("settings: {INI} read ({} problem lines)", notes.len()));
             st.cfg = cfg;
+            set_walk_stick_icons(st);
             changed = true;
         }
     }
@@ -294,7 +297,7 @@ unsafe extern "system" fn icon_list(a: usize, list: *mut u32, c: usize, d: usize
                 for idx in 0..n {
                     let id = list.add(idx).read();
                     saved[idx] = id;
-                    let to = st.map.iter().find(|(from, _)| *from == id).map_or(id, |&(_, to)| to);
+                    let to = st.map.iter().find(|(from, _)| *from == id).map_or_else(|| kbm_icon(id), |&(_, to)| to);
                     shown[idx] = to;
                     list.add(idx).write(to);
                 }
@@ -333,12 +336,15 @@ pub unsafe fn install(base: usize) {
             // An older library has no pictures for a controller in use: then the game's numbers stay.
             let class = alloc::format!("Main_Button_{}", icons::PLAYSTATION_BASE + 30);
             PAD_PICTURES.store(lib.windows(class.len()).any(|w| w == class.as_bytes()), Ordering::Relaxed);
+            let class = alloc::format!("Main_Button_{}", icons::ZQSD_BASE + 12);
+            ZQSD_PICTURES.store(lib.windows(class.len()).any(|w| w == class.as_bytes()), Ordering::Relaxed);
             log::line(format_args!("library: {LIBRARY} loaded ({} bytes), {} keycaps", lib.len(), st.keycaps.len()));
         }
         Some(_) => log::line(format_args!("library: {LIBRARY} is not a movie; the game's is used")),
         None => log::line(format_args!("library: no {LIBRARY}; the game's is used")),
     }
     refresh(&mut st);
+    set_walk_stick_icons(&st);
     *STATE.lock() = Some(st);
     let a = hook::redirect(base, UI_FIND_CALL, UI_FIND, ui_find as *const () as usize);
     let b = hook::redirect(base, ICON_LIST_CALL, ICON_LIST, icon_list as *const () as usize);
@@ -519,6 +525,43 @@ fn pad_in_use() -> bool {
 /// The library loaded has the pictures for a controller in use (icons::pad_icon).
 static PAD_PICTURES: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+/// The library loaded has the Z Q S D stick pictures and Z + wheel (icons::ZQSD_BASE, EXTRA 2010).
+static ZQSD_PICTURES: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// What each left-stick icon with keys on it shows for the player's walk keys (icons::walk_sticks
+/// order; 0: the game's number), worked out when the settings are read.
+static WALK_STICK_ICONS: [AtomicU32; 9] = [const { AtomicU32::new(0) }; 9];
+
+fn set_walk_stick_icons(st: &State) {
+    let walk = st.cfg.walk_keys();
+    let zqsd = ZQSD_PICTURES.load(Ordering::Relaxed);
+    for (slot, n) in WALK_STICK_ICONS.iter().zip(icons::walk_sticks()) {
+        let to = icons::walk_stick_icon(n, walk, &st.keycaps, zqsd);
+        slot.store(if to == n { 0 } else { to }, Ordering::Relaxed);
+    }
+}
+
+/// The picture for a game icon number while the keyboard is in use: a left-stick icon shows the
+/// player's walk keys (W A S D in the library, Z Q S D on AZERTY).
+fn kbm_icon(icon: u32) -> u32 {
+    icons::walk_sticks()
+        .iter()
+        .position(|&n| n == icon)
+        .map(|i| WALK_STICK_ICONS[i].load(Ordering::Relaxed))
+        .filter(|&to| to != 0)
+        .unwrap_or(icon)
+}
+
+/// The keyboard pictures for the icons the game left in a list (see kbm_icon).
+unsafe fn kbm_icons(list: *mut u32, count: usize) {
+    for i in 0..count.min(6) {
+        let id = list.add(i).read();
+        let to = kbm_icon(id);
+        if to != id {
+            list.add(i).write(to);
+        }
+    }
+}
+
 /// The picture for a game icon number while a controller is in use: its sticks, and a
 /// PlayStation controller's buttons.
 fn pad_icon(icon: u32) -> u32 {
@@ -593,6 +636,14 @@ fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
 }
 
 unsafe extern "system" fn icon_resolve(this: usize, token: *const u8, list: *mut u32) -> u8 {
+    let r = icon_resolve_keys(this, token, list);
+    if !list.is_null() && !pad_in_use() {
+        kbm_icons(list, list.cast::<u8>().add(0x18).cast::<u32>().read() as usize);
+    }
+    r
+}
+
+unsafe fn icon_resolve_keys(this: usize, token: *const u8, list: *mut u32) -> u8 {
     let base = game_base();
     let orig: unsafe extern "system" fn(usize, *const u8, *mut u32) -> u8 = core::mem::transmute(base + ICON_RESOLVE as usize);
     let r = orig(this, token, list);
@@ -685,13 +736,17 @@ unsafe extern "system" fn button_icon(input: u32, a: u8, b: u8) -> i32 {
     if st.url.is_none() {
         return id;
     }
-    let Some(&(_, mut to)) = st.map.iter().find(|(from, _)| *from == id as u32) else { return id };
+    let Some(&(_, mut to)) = st.map.iter().find(|(from, _)| *from == id as u32) else { return kbm_icon(id as u32) as i32 };
     let state = st.state;
-    // The throttle key (W, whose wheel sets the level): "W + wheel" on the prompts built here (the
-    // revving ring).
+    // The throttle key (W, whose wheel sets the level; Z on AZERTY): "W + wheel" on the prompts
+    // built here (the revving ring). The library has that picture for those two keys.
     let key = to.checked_sub(icons::KEYCAP_BASE).and_then(|i| st.keycaps.get(i as usize).copied());
-    if key == Some(0x57) && icons::wheel_level_key(&st.cfg, state) == Some(0x57) {
-        to = W_SCROLL_ICON;
+    if key.is_some() && key == icons::wheel_level_key(&st.cfg, state) {
+        match key {
+            Some(0x57) => to = W_SCROLL_ICON,
+            Some(0x5A) if ZQSD_PICTURES.load(Ordering::Relaxed) => to = Z_SCROLL_ICON,
+            _ => {}
+        }
     }
     drop(guard);
     // How often prompts are built here (once, or every frame while shown): the first calls, timed.
@@ -766,7 +821,7 @@ unsafe extern "system" fn gauge_icon(gauges: usize, slot: u8, icon: u32) {
     } else {
         gauge_key(base, gauges - 8, slot as usize, icon)
     };
-    orig(gauges, slot, shown.unwrap_or(icon));
+    orig(gauges, slot, shown.unwrap_or_else(|| kbm_icon(icon)));
 }
 
 unsafe fn gauge_key(base: usize, component: usize, slot: usize, icon: u32) -> Option<u32> {
@@ -802,7 +857,11 @@ unsafe extern "system" fn action_icons(action: u32, list: *mut u32) -> i32 {
     let base = game_base();
     let orig: unsafe extern "system" fn(u32, *mut u32) -> i32 = core::mem::transmute(base + ACTION_ICONS as usize);
     let n = orig(action, list);
-    if n == 1 || list.is_null() || pad_in_use() {
+    if list.is_null() || pad_in_use() {
+        return n;
+    }
+    if n == 1 {
+        kbm_icons(list, 1);
         return n;
     }
     let Some(name) = action_hash(action as usize).and_then(action_by_hash) else { return n };
@@ -844,6 +903,15 @@ type IconSource = unsafe extern "system" fn(usize, *const u8, usize, *mut u32, u
 
 #[allow(clippy::too_many_arguments)]
 unsafe extern "system" fn icon_source(this: usize, name: *const u8, len: usize, list: *mut u32, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize, g: usize) -> i32 {
+    let n = icon_source_keys(this, name, len, list, a, b, c, d, e, f, g);
+    if n > 0 && !list.is_null() && !pad_in_use() {
+        kbm_icons(list, n as usize);
+    }
+    n
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn icon_source_keys(this: usize, name: *const u8, len: usize, list: *mut u32, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize, g: usize) -> i32 {
     let base = game_base();
     let orig: IconSource = core::mem::transmute(base + ICON_SOURCE as usize);
     let n = orig(this, name, len, list, a, b, c, d, e, f, g);

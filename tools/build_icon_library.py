@@ -17,6 +17,8 @@ take what it looks icons up by: the class names (`platform_xbsx.input_icons.Main
     `Main_Button_<3000 + N>` the stick icons as a controller has them (Kenney's Xbox Series
     sticks), `Main_Button_<4000 + N>` every pad and stick icon as a PlayStation controller has
     it (Kenney's PlayStation Series set);
+  - `Main_Button_<5000 + N>`: the left-stick pictures with Z Q S D on them instead of W A S D,
+    for a player who walks with those (AZERTY), which the runtime swaps the game's numbers for;
   - extra pictures, `Main_Button_2000`...: a prompt standing for more than one key (the scroll
     wheel);
   - the keycaps, `Main_Button_<1000 + i>` for keycap i of assets/keycaps/glyphs.bin (Kenney keyboard &
@@ -84,7 +86,15 @@ EXTRA = {
     2007: {'stick': 27, 'lit': 'left'},
     2008: {'stick': 28, 'lit': 'right'},
     2009: {'pair': ('keycap:Up', 'keycap:Down')},   # Up / Down arrows (a worn item's style switch: "ways to wear")
+    2010: {'pair': ('keycap:Z', 'mouse_scroll_vertical')},   # Z held + wheel (2002 on AZERTY)
 }
+# The left-stick pictures have W A S D on them. For a player who walks with Z Q S D (AZERTY:
+# keys follow the label), the runtime swaps the game's numbers for `Main_Button_<5000 + N>`, the
+# same pictures with those letters (crates/runtime/src/icons.rs: walk_stick_icon).
+ZQSD_BASE = 5000
+WALK_LETTERS = {12: ['W'], 13: ['S'], 14: ['A'], 15: ['D'], 17: ['W', 'ASD'], 18: ['W', 'S'], 19: ['A', 'D'],
+                20: ['W', 'ASD'], 58: ['W', 'ASD']}
+ZQSD = {'W': 'Z', 'A': 'Q'}
 # Every icon number the game's library has (Main's statics), in order.
 GAME_ICONS = sorted(list(PAD) + STICKS)
 
@@ -199,6 +209,105 @@ def glyph_order(glyphs_dir):
     return names
 
 
+# --- The left-stick pictures with other letters -------------------------------------------------
+
+def ink(px):
+    """A dark (label) pixel."""
+    r, g, b, a = px
+    return a > 0 and (r + g + b) / 3 < 200
+
+def blobs(im):
+    """The keys on a picture: (x0, y0, x1, y1) of each patch of visible pixels bigger than a speck."""
+    w, h = im.size
+    px = im.load()
+    seen, out = set(), []
+    for y in range(h):
+        for x in range(w):
+            if px[x, y][3] == 0 or (x, y) in seen:
+                continue
+            todo, pts = [(x, y)], []
+            while todo:
+                p = todo.pop()
+                if p in seen or not (0 <= p[0] < w and 0 <= p[1] < h) or px[p][3] == 0:
+                    continue
+                seen.add(p); pts.append(p)
+                todo += [(p[0] + 1, p[1]), (p[0] - 1, p[1]), (p[0], p[1] + 1), (p[0], p[1] - 1)]
+            if len(pts) > 100:
+                xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+                out.append((min(xs), min(ys), max(xs) + 1, max(ys) + 1))
+    return sorted(out, key=lambda b: (b[1], b[0]))
+
+def letters_in(im, box):
+    """The letters on one key: (x0, y0, x1, y1) of each, left to right (split at empty columns)."""
+    px = im.load()
+    x0, y0, x1, y1 = box
+    cols = [x for x in range(x0 + 3, x1 - 3) if any(ink(px[x, y]) for y in range(y0 + 3, y1 - 3))]
+    runs = []
+    for x in cols:
+        if runs and x - runs[-1][-1] <= 1:
+            runs[-1].append(x)
+        else:
+            runs.append([x])
+    out = []
+    for r in runs:
+        ys = [y for y in range(y0 + 3, y1 - 3) if any(ink(px[x, y]) for x in r)]
+        out.append((r[0], ys[0], r[-1] + 1, ys[-1] + 1))
+    return out
+
+def letter_mask(keycap):
+    """A keycap picture's letter: its darkness (0-255) as an L image cropped to the letter."""
+    im = keycap.convert('RGBA')
+    px = im.load()
+    m = Image.new('L', im.size, 0)
+    mp = m.load()
+    x0, y0, x1, y1 = im.getbbox()
+    for y in range(y0 + 8, y1 - 8):
+        for x in range(x0 + 8, x1 - 8):
+            r, g, b, a = px[x, y]
+            dark = max(0.0, min(1.0, (255 - (r + g + b) / 3) / (255 - 24)))
+            # Kenney's labels are see-through: a hole counts as ink too.
+            mp[x, y] = round(255 * max(1 - a / 255, dark * a / 255))
+    return m.crop(m.getbbox())
+
+def relabel(im, n, swaps, keycaps_dir):
+    """Picture `n` with each letter in `swaps` drawn as its replacement (same height and place)."""
+    im = im.convert('RGBA').copy()
+    keys = blobs(im)
+    want = WALK_LETTERS[n]
+    if len(keys) != len(want):
+        sys.exit(f'stick {n}: {len(keys)} keys, expected {len(want)}')
+    px = im.load()
+    for box, names in zip(keys, want):
+        found = letters_in(im, box)
+        if len(found) != len(names):
+            sys.exit(f'stick {n}: {len(found)} letters on a key, expected {names}')
+        for (x0, y0, x1, y1), name in zip(found, names):
+            if name not in swaps:
+                continue
+            ink_rgb = min((px[x, y][:3] for y in range(y0, y1) for x in range(x0, x1) if px[x, y][3] == 255), key=sum)
+            # Clear the old letter and its soft edge (a pixel around it), inside the key.
+            for y in range(max(box[1] + 2, y0 - 1), min(box[3] - 2, y1 + 1)):
+                for x in range(max(box[0] + 2, x0 - 1), min(box[2] - 2, x1 + 1)):
+                    if px[x, y][3] > 0:
+                        px[x, y] = (255, 255, 255, 255)
+            m = letter_mask(Image.open(os.path.join(keycaps_dir, swaps[name] + '.png')))
+            h = y1 - y0
+            w = max(1, round(m.width * h / m.height))
+            m = m.resize((w, h), Image.LANCZOS)
+            cx = (x0 + x1) // 2
+            at = (cx - w // 2, y0)
+            mp = m.load()
+            for y in range(h):
+                for x in range(w):
+                    t = mp[x, y] / 255
+                    if t <= 0:
+                        continue
+                    X, Y = at[0] + x, at[1] + y
+                    r, g, b, a = px[X, Y]
+                    px[X, Y] = tuple(round(c * (1 - t) + d * t) for c, d in zip((r, g, b), ink_rgb)) + (a,)
+    return im
+
+
 def pictures(glyphs, pack):
     """[(icon number, image, where it came from)] for every class of the library."""
     out = []
@@ -213,6 +322,9 @@ def pictures(glyphs, pack):
         if not os.path.exists(path):
             sys.exit(f'{path} missing')
         out.append((n, fit(Image.open(path)), f'stick (keyboard & mouse) sticks/{n}.png'))
+    for n in WALK_LETTERS:
+        img = relabel(Image.open(os.path.join(glyphs, 'sticks', f'{n}.png')), n, ZQSD, glyphs)
+        out.append((ZQSD_BASE + n, fit(img), f'stick (keyboard & mouse) sticks/{n}.png, Z Q S D'))
     controller = [(PAD_STICK_BASE + n, 'Xbox Series', f'xbox_stick_{name}') for n, name in PAD_STICKS.items()]
     controller += [(PLAYSTATION_BASE + n, 'PlayStation Series', name) for n, name in PLAYSTATION.items()]
     controller += [(PLAYSTATION_BASE + n, 'PlayStation Series', f'playstation_stick_{name}') for n, name in PAD_STICKS.items()]
@@ -578,8 +690,9 @@ def main():
         sheet.alpha_composite(img, ((i % 16) * 68 + 2, (i // 16) * 68 + 2))
     sheet.save(os.path.join(a.out, 'input_icons_truekeys.png'))
     print(f'{path}: {len(data)} bytes, {len(pics)} icon classes ({len(PAD)} pad, {len(STICKS)} stick, '
-          f'{len(pics) - len(PAD) - 3 * len(STICKS) - len(PLAYSTATION) - len(EXTRA)} keycaps, {len(EXTRA)} extra, '
-          f'{2 * len(PAD_STICKS) + len(PLAYSTATION)} for a controller in use)')
+          f'{len(pics) - len(PAD) - 3 * len(STICKS) - len(PLAYSTATION) - len(EXTRA) - len(WALK_LETTERS)} keycaps, '
+          f'{len(EXTRA)} extra, {2 * len(PAD_STICKS) + len(PLAYSTATION)} for a controller in use, '
+          f'{len(WALK_LETTERS)} Z Q S D sticks)')
 
 
 if __name__ == '__main__':
