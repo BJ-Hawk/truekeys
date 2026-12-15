@@ -2766,7 +2766,9 @@ mod game {
             dt_ms: now.saturating_sub(k.split_ms),
         };
         k.split_ms = now;
-        if k.split.step(split_input) {
+        let split_changed = k.split.step(split_input);
+        runtime::SPLIT_TRIGGERS.store(k.split.levels.is_some(), Ordering::Relaxed);
+        if split_changed {
             let pct = (k.throttle * 100.0 + 0.5) as i32;
             k.log.line(&if k.split.levels.is_some() {
                 let why = if drill { "the safe drill" } else { "moved sideways" };
@@ -3910,6 +3912,14 @@ mod game {
 
         pub fn note_axis_gauge(component: usize, slot: usize, token: Option<&str>) {
             MEDITATION_GAUGES.lock().observe(component, slot, token, hooks::learn::frame());
+        }
+
+        /// The triggers are split (the safe drill, or split by the mouse): their gauges show which
+        /// way the mouse moves each one. Otherwise (meditation's hold of both) just the buttons.
+        pub(super) static SPLIT_TRIGGERS: AtomicBool = AtomicBool::new(false);
+
+        pub fn split_triggers() -> bool {
+            SPLIT_TRIGGERS.load(Ordering::Relaxed)
         }
 
         pub fn note_trigger_hint() {

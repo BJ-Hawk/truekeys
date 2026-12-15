@@ -845,7 +845,10 @@ unsafe fn gauge_key(base: usize, component: usize, slot: usize, icon: u32) -> Op
         refresh(st);
         match &action {
             Some(a) => {
-                let meter = st.cfg.pressure_key.is_some() && st.cfg.pressure_actions.iter().any(|p| p == a);
+                // The mouse-way pictures only while the triggers are split: meditation's hold of
+                // both shows the plain buttons.
+                let meter = st.cfg.pressure_key.is_some() && st.cfg.pressure_actions.iter().any(|p| p == a)
+                    && truekeys_controls::runtime::split_triggers();
                 let pair = if meter { trigger_pair_icon(a, &other, key_now(st, a)) } else { None };
                 pair.or_else(|| keycap_for(st, a, token))
             }
