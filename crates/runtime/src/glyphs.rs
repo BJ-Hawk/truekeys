@@ -130,7 +130,6 @@ static GLYPHS: &[u8] = include_bytes!("../../../assets/keycaps/glyphs.bin");
 struct State {
     cfg: Config,
     ini_stamp: u64,
-    menu_space_alias: bool,
     state: &'static str,
     keycaps: Vec<u16>,
     /// (Xbox icon number, keycap icon number) for `state`.
@@ -215,7 +214,6 @@ fn refresh(st: &mut State) {
         if let Some(bytes) = fs::read(INI, 1 << 20) {
             let (cfg, notes) = Config::parse(&String::from_utf8_lossy(&bytes));
             log::line(format_args!("settings: {INI} read ({} problem lines)", notes.len()));
-            st.menu_space_alias = icons::menu_space_alias(&cfg);
             st.cfg = cfg;
             changed = true;
         }
@@ -281,19 +279,22 @@ unsafe extern "system" fn icon_list(a: usize, list: *mut u32, c: usize, d: usize
         core::mem::transmute(base + ICON_LIST as usize);
     let mut saved = [0u32; 6];
     let mut n = 0usize;
-    if !list.is_null() {
+    if !list.is_null() && pad_in_use() {
+        n = (list.cast::<u8>().add(0x18).cast::<u32>().read() as usize).min(6);
+        for idx in 0..n {
+            saved[idx] = list.add(idx).read();
+            list.add(idx).write(pad_icon(saved[idx]));
+        }
+    } else if !list.is_null() {
         if let Some(mut guard) = STATE.try_lock() {
             if let Some(st) = guard.as_mut() {
                 refresh(st);
                 n = (list.cast::<u8>().add(0x18).cast::<u32>().read() as usize).min(6);
                 let mut shown = [0u32; 6];
-                let confirm_hint = n == 1 && st.url.is_some()
-                    && (truekeys_controls::runtime::picker_space_hint() || truekeys_controls::runtime::shop_hints().1);
                 for idx in 0..n {
                     let id = list.add(idx).read();
                     saved[idx] = id;
-                    let confirm_cap = if confirm_hint { icons::picker_accept_keycap(&st.keycaps, id) } else { None };
-                    let to = confirm_cap.unwrap_or_else(|| st.map.iter().find(|(from, _)| *from == id).map_or(id, |&(_, to)| to));
+                    let to = st.map.iter().find(|(from, _)| *from == id).map_or(id, |&(_, to)| to);
                     shown[idx] = to;
                     list.add(idx).write(to);
                 }
@@ -316,7 +317,6 @@ pub unsafe fn install(base: usize) {
     let mut st = State {
         cfg: Config::parse("").0,
         ini_stamp: 0,
-        menu_space_alias: false,
         state: "menu",
         keycaps: keycap_codes(),
         map: Vec::new(),
@@ -330,6 +330,9 @@ pub unsafe fn install(base: usize) {
             let lib: &'static [u8] = alloc::boxed::Box::leak(lib.into_boxed_slice());
             let url = alloc::format!("memory:${:016X},{},0:truekeys_input_icons\0", lib.as_ptr() as usize, lib.len());
             st.url = Some(alloc::boxed::Box::leak(url.into_bytes().into_boxed_slice()));
+            // An older library has no pictures for a controller in use: then the game's numbers stay.
+            let class = alloc::format!("Main_Button_{}", icons::PLAYSTATION_BASE + 30);
+            PAD_PICTURES.store(lib.windows(class.len()).any(|w| w == class.as_bytes()), Ordering::Relaxed);
             log::line(format_args!("library: {LIBRARY} loaded ({} bytes), {} keycaps", lib.len(), st.keycaps.len()));
         }
         Some(_) => log::line(format_args!("library: {LIBRARY} is not a movie; the game's is used")),
@@ -431,35 +434,30 @@ fn log_unknown(token: &str, site: &str, found: impl core::fmt::Display) {
     }
 }
 
-/// For confirmation tokens, use the UI's current scope as the hint is built.
-fn confirm_uses_space(st: &State, action: &str) -> bool {
-    use truekeys_controls::runtime;
-    if action == "GAME_MENU_ACCEPT" && runtime::atm_hints().0 {
-        return true;
-    }
-    if icons::is_menu_accept(action) {
-        (st.menu_space_alias && (st.state == "menu" || runtime::pause_menu_open(game_base())))
-            || (action == "FRONTEND_ACCEPT"
-                && runtime::file_hint_action(game_base()) == Some(action))
-    } else {
-        action == "FEED_MESSAGE_ACCEPT" && runtime::file_hint_action(game_base()) == Some(action)
-    }
-}
-
 fn atm_amount_icons() -> Option<[u32; 2]> {
-    let (_, remapped) = truekeys_controls::runtime::atm_hints();
-    if remapped == [false; 2] {
+    let mut remapped = truekeys_controls::runtime::atm_hints();
+    // The prompt is drawn as the amount screen opens, a step before the controls move the keys
+    // (and nothing draws it again until the screen changes): show the keys they are moving to.
+    let opening = remapped == [false; 2] && truekeys_controls::runtime::atm_amount_screen(game_base());
+    if remapped == [false; 2] && !opening {
         return None;
     }
     let mut guard = STATE.try_lock()?;
     let st = guard.as_mut()?;
     st.url?;
     refresh(st);
+    if opening {
+        remapped = st.cfg.atm_amount_moves();
+        if remapped == [false; 2] {
+            return None;
+        }
+    }
+    let walk = st.cfg.atm_amount_keys();
     let [left, right] = [
-        ("GAME_MENU_DECREASE_AMOUNT", remapped[0], b'A'),
-        ("GAME_MENU_INCREASE_AMOUNT", remapped[1], b'D'),
+        ("GAME_MENU_DECREASE_AMOUNT", remapped[0], walk[0]),
+        ("GAME_MENU_INCREASE_AMOUNT", remapped[1], walk[1]),
     ].map(|(action, moved, replacement)| {
-        let key = if moved { Some(u16::from(replacement)) } else { key_now(st, action) }?;
+        let key = if moved { Some(replacement) } else { key_now(st, action) }?;
         st.keycaps.iter().position(|&code| code == key).map(|i| icons::KEYCAP_BASE + i as u32)
     });
     Some([left?, right?])
@@ -513,6 +511,24 @@ fn combined_icon(st: &mut State, token: &str) -> Option<u32> {
     Some(icon)
 }
 
+/// `host_pad = auto` with a controller in use: the hooks below leave the game's own button icons.
+fn pad_in_use() -> bool {
+    truekeys_controls::runtime::pad_in_use()
+}
+
+/// The library loaded has the pictures for a controller in use (icons::pad_icon).
+static PAD_PICTURES: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The picture for a game icon number while a controller is in use: its sticks, and a
+/// PlayStation controller's buttons.
+fn pad_icon(icon: u32) -> u32 {
+    if PAD_PICTURES.load(Ordering::Relaxed) {
+        icons::pad_icon(icon, truekeys_controls::runtime::pad_is_playstation())
+    } else {
+        icon
+    }
+}
+
 /// The keycap icon for `action` in the current state (None: no key, or no keycap for it).
 fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
     if icons::fishing_reel_hint(token) {
@@ -529,11 +545,6 @@ fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
         return st.keycaps.iter().position(|&c| c == key).map(|i| icons::KEYCAP_BASE + i as u32);
     }
 
-    if (action == "GAME_MENU_ACCEPT" && truekeys_controls::runtime::picker_space_hint())
-        || confirm_uses_space(st, action)
-    {
-        return icons::space_keycap(&st.keycaps);
-    }
     let state = st.state;
     // A `layer:` section that is on (the radio menu's [radio]) decides first; a wheel notch there
     // shows the scroll wheel picture. Not cached: layers come and go.
@@ -558,8 +569,8 @@ fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
     if let Some(icon) = combined_icon(st, token) {
         return Some(icon);
     }
-    let (tabs, accept) = truekeys_controls::runtime::shop_hints();
-    if let Some(key) = icons::shop_hint_key(action, tabs, accept) {
+    let (tabs, _) = truekeys_controls::runtime::shop_hints();
+    if let Some(key) = icons::shop_hint_key(action, tabs, icons::shop_tab_keys(&st.cfg)) {
         return st.keycaps.iter().position(|&c| c == key).map(|i| icons::KEYCAP_BASE + i as u32);
     }
     if let Some(&c) = st.caps.get(&(String::from(action), state)) {
@@ -585,7 +596,7 @@ unsafe extern "system" fn icon_resolve(this: usize, token: *const u8, list: *mut
     let base = game_base();
     let orig: unsafe extern "system" fn(usize, *const u8, *mut u32) -> u8 = core::mem::transmute(base + ICON_RESOLVE as usize);
     let r = orig(this, token, list);
-    if token.is_null() || list.is_null() {
+    if token.is_null() || list.is_null() || pad_in_use() {
         return r;
     }
     let text = c_text(token, 96);
@@ -666,15 +677,13 @@ unsafe extern "system" fn button_icon(input: u32, a: u8, b: u8) -> i32 {
     if id < 0 {
         return id;
     }
+    if pad_in_use() {
+        return pad_icon(id as u32) as i32;
+    }
     let Some(guard) = STATE.try_lock() else { return id };
     let Some(st) = guard.as_ref() else { return id };
     if st.url.is_none() {
         return id;
-    }
-    if id == 30 && truekeys_controls::runtime::picker_space_hint() {
-        if let Some(keycap) = icons::picker_accept_keycap(&st.keycaps, id as u32) {
-            return keycap as i32;
-        }
     }
     let Some(&(_, mut to)) = st.map.iter().find(|(from, _)| *from == id as u32) else { return id };
     let state = st.state;
@@ -750,7 +759,13 @@ fn trigger_pair_icon(action: &str, other: &str, key: Option<u16>) -> Option<u32>
 unsafe extern "system" fn gauge_icon(gauges: usize, slot: u8, icon: u32) {
     let base = game_base();
     let orig: unsafe extern "system" fn(usize, u8, u32) = core::mem::transmute(base + GAUGE_ICON as usize);
-    let shown = if gauges == 0 || slot > 1 { None } else { gauge_key(base, gauges - 8, slot as usize, icon) };
+    let shown = if pad_in_use() {
+        Some(pad_icon(icon))
+    } else if gauges == 0 || slot > 1 {
+        None
+    } else {
+        gauge_key(base, gauges - 8, slot as usize, icon)
+    };
     orig(gauges, slot, shown.unwrap_or(icon));
 }
 
@@ -787,7 +802,7 @@ unsafe extern "system" fn action_icons(action: u32, list: *mut u32) -> i32 {
     let base = game_base();
     let orig: unsafe extern "system" fn(u32, *mut u32) -> i32 = core::mem::transmute(base + ACTION_ICONS as usize);
     let n = orig(action, list);
-    if n == 1 || list.is_null() {
+    if n == 1 || list.is_null() || pad_in_use() {
         return n;
     }
     let Some(name) = action_hash(action as usize).and_then(action_by_hash) else { return n };
@@ -811,7 +826,7 @@ unsafe extern "system" fn action_icons(action: u32, list: *mut u32) -> i32 {
 unsafe extern "system" fn snap_gun_gauges(action: u32, right_stick: u8) {
     let base = game_base();
     let orig: unsafe extern "system" fn(u32, u8) = core::mem::transmute(base + SNAP_GUN_GAUGES as usize);
-    let ours = STATE.lock().as_ref().is_some_and(|st| st.url.is_some());
+    let ours = !pad_in_use() && STATE.lock().as_ref().is_some_and(|st| st.url.is_some());
     orig(action, if ours { 1 } else { right_stick });
 }
 
@@ -832,7 +847,7 @@ unsafe extern "system" fn icon_source(this: usize, name: *const u8, len: usize, 
     let base = game_base();
     let orig: IconSource = core::mem::transmute(base + ICON_SOURCE as usize);
     let n = orig(this, name, len, list, a, b, c, d, e, f, g);
-    if name.is_null() || list.is_null() {
+    if name.is_null() || list.is_null() || pad_in_use() {
         return n;
     }
     let text = c_text(name, 96);
@@ -907,18 +922,7 @@ unsafe fn swap_slot(base: usize, from: usize, to: usize) -> bool {
 fn refresh_confirmation_hint(widget: usize, token: &str, fingerprint: u64, now: u64) -> bool {
     let name = token.trim_start_matches('~');
     let name = &name[..name.find(['~', '|', ',']).unwrap_or(name.len())];
-    let action = match name {
-        "INPUT_FRONTEND_ACCEPT" | "INPUTHC_0xc7b5340a" => Some("FRONTEND_ACCEPT"),
-        "INPUT_FRONTEND_RDOWN" | "INPUTHC_0x5734a944" => Some("FRONTEND_RDOWN"),
-        "INPUT_GAME_MENU_ACCEPT" | "INPUTHC_0x43dbf61f" => Some("GAME_MENU_ACCEPT"),
-        "INPUT_MAP_MENU_ACCEPT" | "INPUTHC_0x8dddc16e" => Some("MAP_MENU_ACCEPT"),
-        "INPUT_FEED_MESSAGE_ACCEPT" | "INPUTHC_0x79767699" => Some("FEED_MESSAGE_ACCEPT"),
-        _ => None,
-    };
-    let glyphs = if let Some(action) = action {
-        let Some(st) = STATE.try_lock() else { return false };
-        st.as_ref().is_some_and(|st| st.url.is_some() && confirm_uses_space(st, action)).then_some(0)
-    } else if name == LEFT_RIGHT_GROUP {
+    let glyphs = if name == LEFT_RIGHT_GROUP {
         atm_amount_icons().map(|[left, right]| left | (right << 16))
     } else {
         None
@@ -956,7 +960,7 @@ unsafe extern "system" fn hint_pre_update(w: usize, b: usize) -> u64 {
     let base = game_base();
     let orig: unsafe extern "system" fn(usize, usize) -> u64 = core::mem::transmute(base + HINT_PRE_UPDATE as usize);
     let r = orig(w, b);
-    if w == 0 {
+    if w == 0 || pad_in_use() {
         return r;
     }
     // Widget: token C string at +0x160, flags +0x14C, icon count +0x1C8.
@@ -965,8 +969,7 @@ unsafe extern "system" fn hint_pre_update(w: usize, b: usize) -> u64 {
     let now = win::now_ms();
     let last = CONFIRM_HINTS_LAST_ACTIVE.load(Ordering::Relaxed);
     let atm = truekeys_controls::runtime::atm_hints();
-    let check_confirm = truekeys_controls::runtime::paused_hint_scan()
-        || atm.0 || atm.1 != [false; 2]
+    let check_confirm = atm != [false; 2]
         || (last != 0 && now.saturating_sub(last) < 1_000);
     if flags & 0x600 != 0 || (!check_confirm && (count != 0 || flags & 2 != 0)) {
         return r;

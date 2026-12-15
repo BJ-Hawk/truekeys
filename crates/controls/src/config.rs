@@ -100,6 +100,18 @@ pub struct Section {
     pub binds: Vec<(u16, Vec<Target>)>,
 }
 
+/// What happens to the pad input the host gives the game (`host_pad`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostPad {
+    /// Dropped, whatever it comes from.
+    Ignore,
+    /// Let through, whatever it comes from.
+    Keep,
+    /// Dropped while the keyboard and mouse are in use, let through while a controller is
+    /// (device.rs).
+    Auto,
+}
+
 /// How the mouse turns the camera (`[mouse]`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraMode {
@@ -190,8 +202,9 @@ pub struct Config {
     pub wheel_gap_ms: u64,
     /// `host_pad = ignore`: while the plug-in is on, the pad input the host gives the game (its
     /// own keyboard / mouse to controller mapping, or a controller) is dropped, so keys act only
-    /// as truekeys.ini says. `keep`: the host's pad counts too.
-    pub host_pad_ignored: bool,
+    /// as truekeys.ini says. `keep`: the host's pad counts too. `auto`: as `ignore` until a
+    /// controller is used, which then has the game until a key or the mouse is.
+    pub host_pad: HostPad,
     /// `log_reads = on`: the run log says which actions the game starts / stops reading (finding
     /// what a new screen or minigame listens to).
     pub log_reads: bool,
@@ -247,7 +260,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, hold_ms: 220, wheel_ms: 120, wheel_gap_ms: 130, host_pad_ignored: true, log_reads: false, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
+        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, hold_ms: 220, wheel_ms: 120, wheel_gap_ms: 130, host_pad: HostPad::Auto, log_reads: false, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
     }
 }
 
@@ -687,10 +700,11 @@ impl Config {
                 }
             }
             "host_pad" => {
-                self.host_pad_ignored = match value.to_ascii_lowercase().as_str() {
-                    "ignore" | "off" => true,
-                    "keep" | "on" => false,
-                    _ => return Err(alloc::format!("host_pad: expected ignore or keep, not {value}")),
+                self.host_pad = match value.to_ascii_lowercase().as_str() {
+                    "auto" => HostPad::Auto,
+                    "ignore" | "off" => HostPad::Ignore,
+                    "keep" | "on" => HostPad::Keep,
+                    _ => return Err(alloc::format!("host_pad: expected auto, ignore or keep, not {value}")),
                 }
             }
             "memscan_action" if value.is_empty() => self.memscan_action = None,
@@ -920,6 +934,94 @@ impl Config {
         None
     }
 
+    /// When a passenger has the stock inherited vehicle wheel, borrow the
+    /// native zoom keys for the binoculars. Preserve explicit unbinds, user
+    /// overrides and all other wheel targets. Do not send the scope's extra tap.
+    pub fn binocular_keys(&self, chain: &[usize]) -> Option<[u16; 2]> {
+        let direction = |wheel, inherited: &str, zoom: &str| {
+            if self.binds_in("passenger", wheel) {
+                return None;
+            }
+            let [target] = self.lookup(chain, wheel)? else { return None };
+            if target.tap || target.toggle || !matches!(&target.what, What::Action(a, _, v) if a == inherited && *v == 1.0) {
+                return None;
+            }
+            let (_, key) = self.keybind.iter().find(|(a, _)| a == zoom)?;
+            // Only reuse spare keys dedicated to zoom. A shared key would also
+            // trigger its other native actions each time the wheel turns.
+            ((0x7C..=0x87).contains(key) && self.keybind.iter().all(|(a, k)| k != key || a.starts_with("SNIPER_ZOOM_"))).then_some(*key)
+        };
+        let up = direction(WHEEL_UP, "VEH_SELECT_PREV_WEAPON", "SNIPER_ZOOM_IN_SECONDARY")?;
+        let down = direction(WHEEL_DOWN, "VEH_SELECT_NEXT_WEAPON", "SNIPER_ZOOM_OUT_SECONDARY")?;
+        (up != down).then_some([up, down])
+    }
+
+    /// Map panning follows the resolved on-foot layout, including groups and
+    /// inherited bindings. Leave mouse gestures and explicit map actions alone.
+    pub fn map_pan_keys(&self) -> [Option<u16>; 4] {
+        let map = self.index("map");
+        self.walk_keys_where(|key| map.is_some_and(|i| self.lookup(&[i], key).is_some_and(|targets| !targets.is_empty())))
+    }
+
+    /// The on-foot walk keys (up, down, left, right), from the resolved [foot] layout.
+    pub fn walk_keys(&self) -> [Option<u16>; 4] {
+        self.walk_keys_where(|_| false)
+    }
+
+    fn walk_keys_where(&self, skip: impl Fn(u16) -> bool) -> [Option<u16>; 4] {
+        let foot = self.chain("foot", false);
+        let mut keys = [None; 4];
+        for key in self.keys() {
+            if is_mouse_button(key) || key >= WHEEL_UP || skip(key) {
+                continue;
+            }
+            for target in self.lookup(&foot, key).unwrap_or_default() {
+                let What::Action(name, _, value) = &target.what else { continue };
+                let direction = match name.as_str() {
+                    "MOVE_UP_ONLY" => 0,
+                    "MOVE_DOWN_ONLY" => 1,
+                    "MOVE_LEFT_ONLY" => 2,
+                    "MOVE_RIGHT_ONLY" => 3,
+                    "MOVE_UD" if *value != 0.0 => usize::from(*value > 0.0),
+                    "MOVE_LR" if *value != 0.0 => 2 + usize::from(*value > 0.0),
+                    _ => continue,
+                };
+                keys[direction].get_or_insert(key);
+            }
+        }
+        keys
+    }
+
+    /// Which ATM amount actions the controls move to [`Config::atm_amount_keys`] on the amount
+    /// screen: those still on their stock D-pad keys (Left / Right) in [native]. A player's own
+    /// binding is left alone.
+    pub fn atm_amount_moves(&self) -> [bool; 2] {
+        let first = |action: &str| self.keybind.iter().find(|(a, _)| a == action).map(|&(_, k)| k);
+        [("GAME_MENU_DECREASE_AMOUNT", 0x25), ("GAME_MENU_INCREASE_AMOUNT", 0x27)].map(|(a, stock)| first(a) == Some(stock))
+    }
+
+    /// The ATM amount screen's decrease / increase keys: walk left / right (A / D in the stock
+    /// layout), so a remapped layout (Q / D on AZERTY) steps the amount with its own keys.
+    pub fn atm_amount_keys(&self) -> [u16; 2] {
+        let [_, _, left, right] = self.walk_keys();
+        [left.unwrap_or(0x41), right.unwrap_or(0x44)]
+    }
+
+    /// The shop's previous-tab key: the key [menu] sends the native previous tab (F13) for,
+    /// Q in the stock file. The shop runs on foot, where [menu] isn't looked at.
+    pub fn shop_prev_tab_key(&self) -> u16 {
+        const PREV_TAB: u16 = 0x7C;
+        let Some(menu) = self.index("menu") else { return 0x51 };
+        self.keys()
+            .into_iter()
+            .filter(|&key| !is_mouse_button(key) && key < WHEEL_UP && key != PREV_TAB)
+            .find(|&key| {
+                self.lookup(&[menu], key)
+                    .is_some_and(|targets| targets.iter().any(|t| matches!(t.what, What::Key(PREV_TAB))))
+            })
+            .unwrap_or(0x51)
+    }
+
     /// Every key named anywhere (the keys worth polling).
     pub fn keys(&self) -> Vec<u16> {
         let mut v: Vec<u16> = self.sections.iter().flat_map(|s| s.binds.iter().map(|(c, _)| *c)).collect();
@@ -1051,6 +1153,60 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
     }
 
     #[test]
+    fn map_pan_uses_foot_directions_only() {
+        let (stock, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(stock.map_pan_keys(), [87, 83, 65, 68].map(Some));
+
+        let text = "[groups]\n@UP = MOVE_UD*-1 MOVE_UP_ONLY\n[common]\nS = MOVE_DOWN_ONLY\n[foot]\nZ = @UP\nQ = MOVE_LR*-1\nD = MOVE_RIGHT_ONLY\n[car]\nA = MOVE_LEFT_ONLY\n[menu : -]\nQ = key:F13\n[map : -]\nD =\n";
+        let (custom, notes) = Config::parse(text);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(custom.map_pan_keys(), [90, 83, 81, 68].map(Some));
+        let (reserved, _) = Config::parse(&alloc::format!("{text}Q = key:F13\n"));
+        assert_eq!(reserved.map_pan_keys(), [Some(90), Some(83), None, Some(68)]);
+    }
+
+    #[test]
+    fn shop_and_atm_keys_follow_the_layout() {
+        let (stock, _) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        assert_eq!(stock.atm_amount_keys(), [0x41, 0x44]);
+        assert_eq!(stock.shop_prev_tab_key(), 0x51);
+        assert_eq!(stock.atm_amount_moves(), [true, true]);
+
+        // AZERTY: walk on Z Q S D, previous tab moved to A.
+        let text = "[foot]\nZ = MOVE_UP_ONLY\nQ = MOVE_LR*-1\nS = MOVE_DOWN_ONLY\nD = MOVE_LR\n[menu : -]\nA = key:F13\n";
+        let (azerty, notes) = Config::parse(text);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(azerty.atm_amount_keys(), [0x51, 0x44]);
+        assert_eq!(azerty.shop_prev_tab_key(), 0x41);
+
+        // Nothing walks left/right and no previous-tab alias: the stock keys.
+        let (bare, _) = Config::parse("[foot]\nZ = MOVE_UP_ONLY\n[menu : -]\nMouse2 = key:F13\n");
+        assert_eq!(bare.atm_amount_keys(), [0x41, 0x44]);
+        assert_eq!(bare.shop_prev_tab_key(), 0x51);
+
+        // The player's own amount keys stay theirs: only the one still on its D-pad key moves.
+        let (own, _) = Config::parse("[native]\nPageUp = GAME_MENU_DECREASE_AMOUNT\nRight = GAME_MENU_INCREASE_AMOUNT\n");
+        assert_eq!(own.atm_amount_moves(), [false, true]);
+    }
+
+    #[test]
+    fn space_is_the_stock_accept_key() {
+        let (stock, _) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        for action in ["FRONTEND_ACCEPT", "GAME_MENU_ACCEPT", "FRONTEND_RDOWN", "MAP_MENU_ACCEPT", "FEED_MESSAGE_ACCEPT",
+            "PHONE_NOTIFICATION_ACCEPT", "SKIP_CUTSCENE"]
+        {
+            let keys: Vec<u16> = stock.keybind.iter().filter(|(a, _)| a == action).map(|&(_, k)| k).collect();
+            assert_eq!(keys, [0x20], "{action}");
+        }
+        // [menu]: Enter and the left button press the native Space.
+        let menu = stock.chain("menu", false);
+        for key in [0x0D, 0x01] {
+            assert!(stock.lookup(&menu, key).is_some_and(|t| t.iter().any(|t| t.what == What::Key(0x20))), "{key:#x}");
+        }
+    }
+
+    #[test]
     fn chain_falls_back_and_overlays_aim() {
         let (c, _) = Config::parse(SAMPLE);
         let names = |v: Vec<usize>| v.into_iter().map(|i| c.sections[i].name.clone()).collect::<Vec<_>>();
@@ -1177,6 +1333,18 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert!(c.lookup(&c.chain("car", false), 0x01).is_none());
         let (_, notes) = Config::parse("[car]\nQ = toggle:tap:JUMP layer:\n");
         assert_eq!(notes.len(), 2, "{notes:?}");
+    }
+
+    #[test]
+    fn host_pad_modes() {
+        assert_eq!(Config::parse("").0.host_pad, HostPad::Auto);
+        for (text, mode) in [("auto", HostPad::Auto), ("ignore", HostPad::Ignore), ("off", HostPad::Ignore), ("keep", HostPad::Keep), ("on", HostPad::Keep)] {
+            let (c, notes) = Config::parse(&alloc::format!("[options]\nhost_pad = {text}\n"));
+            assert!(notes.is_empty(), "{notes:?}");
+            assert_eq!(c.host_pad, mode, "{text}");
+        }
+        let (c, notes) = Config::parse("[options]\nhost_pad = both\n");
+        assert_eq!((c.host_pad, notes.len()), (HostPad::Auto, 1), "{notes:?}");
     }
 
     #[test]

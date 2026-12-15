@@ -50,7 +50,7 @@ mod radiomenu;
 #[cfg_attr(test, allow(dead_code))]
 mod cable;
 mod confine;
-mod menu_confirm;
+mod device;
 mod native_host;
 mod phone_call;
 #[cfg(not(test))]
@@ -208,11 +208,14 @@ mod game {
         unsafe { mappings(base, id) }.into_iter().any(|mapping| crate::peek::r8(mapping + 0x41) == 1)
     }
 
-    const ATM_CONFIRM: (usize, u16, u16) = (0x1A9, 0x0D, 0x20); // GAME_MENU_ACCEPT, Enter -> Space
-    const ATM_AMOUNT: [(usize, u16, u16); 2] = [
-        (0x1C9, 0x25, 0x41), // GAME_MENU_DECREASE_AMOUNT, Left -> A
-        (0x1C8, 0x27, 0x44), // GAME_MENU_INCREASE_AMOUNT, Right -> D
-    ];
+    /// GAME_MENU_ACCEPT. The ATM accepts on its [native] key (Space in the stock file), as every
+    /// other screen does: nothing moves it there.
+    const GAME_MENU_ACCEPT: usize = 0x1A9;
+    /// GAME_MENU_DECREASE_AMOUNT (Left) / GAME_MENU_INCREASE_AMOUNT (Right) -> the walk left /
+    /// right keys (A / D in the stock layout).
+    fn atm_amount_targets(keys: [u16; 2]) -> [(usize, u16, u16); 2] {
+        [(0x1C9, 0x25, keys[0]), (0x1C8, 0x27, keys[1])]
+    }
 
     fn picker_is_active(base: usize) -> bool {
         action_active(base, 0x1A9) && !action_active(base, 0x29E) && crate::menu::item_picker_open(base)
@@ -228,16 +231,6 @@ mod game {
             return Vec::new();
         }
         (0..count).map(|i| ((array + 8 * i) as *const usize).read_unaligned()).filter(|&m| ptr_ok(m)).collect()
-    }
-
-    fn active_file_screen(base: usize) -> Option<crate::menu_confirm::ConfirmScreen> {
-        use crate::menu_confirm::ConfirmScreen;
-        crate::menu::file_picker_screen(base).filter(|screen| {
-            match screen {
-                ConfirmScreen::FileSlots => action_active(base, 0x18C), // FRONTEND_ACCEPT
-                ConfirmScreen::FileDialog => action_active(base, 0x29E), // FEED_MESSAGE_ACCEPT
-            }
-        })
     }
 
     /// Whether the player's mapper has the device attached. The mapper holds 8 device slots
@@ -259,6 +252,48 @@ mod game {
             }
         }
         changed
+    }
+
+    /// One of the mod's own source lists (`at`: its header, the 12-byte entries from `at + 0x10`)
+    /// in both forms: the keys it was made with, and the controller sources of the list it stands
+    /// in for. With `host_pad = auto` the entries are rewritten in place when the device in use
+    /// changes. Each mapping keeps the same list of the same length, and nothing of the game's is
+    /// written but the routing mark: no mapping is pointed at another list for this, and no hook
+    /// is taken out (handing the bindings back mid-game crashed the game before, see 42037d9).
+    struct OwnList {
+        at: usize,
+        keys: Vec<[u32; 3]>,
+        pads: Vec<[u32; 3]>,
+    }
+
+    impl OwnList {
+        /// Writes one form into the list. SAFETY: `at` is a list the mod allocated (never freed),
+        /// with room for exactly `keys.len()` entries.
+        unsafe fn write(&self, pad: bool) {
+            let form = if pad { &self.pads } else { &self.keys };
+            for (i, e) in form.iter().take(self.keys.len()).enumerate() {
+                ((self.at + 0x10 + 12 * i) as *mut [u32; 3]).write_unaligned(*e);
+            }
+        }
+    }
+
+    /// Takes a list the mod just filled with keys (`count` entries, for a mapping whose list was
+    /// `cur` with entries at `entries`) into `own`, and leaves it in the form in use (`pad`: its
+    /// controller sources). When `cur` is itself one of the mod's lists (a hidden mapping's, bound
+    /// again as its action's), the controller sources are the ones that list remembers.
+    /// SAFETY: `list` is the mod's new list, `entries` holds `count` readable entries.
+    unsafe fn adopt(own: &mut Vec<OwnList>, pad: bool, list: usize, cur: usize, entries: usize, count: usize) {
+        let read = |from: usize| (0..count).map(|i| ((from + 12 * i) as *const [u32; 3]).read_unaligned()).collect::<Vec<_>>();
+        let keys = read(list + 0x10);
+        let pads = match own.iter().find(|l| l.at == cur && l.pads.len() == count) {
+            Some(l) => l.pads.clone(),
+            None => read(entries),
+        };
+        let l = OwnList { at: list, keys, pads };
+        if pad {
+            l.write(true);
+        }
+        own.push(l);
     }
 
     /// A key or mouse-button event put into the game's own input queue (0x041C94D0): source =
@@ -337,6 +372,16 @@ mod game {
         /// Mappings outside the action table that held only LB, rebound to OPEN_WHEEL_MENU's key
         /// (the weapon wheel's input context): (mapping, the mod's list, the game's list).
         lbmaps: Vec<(usize, usize, usize)>,
+        /// Every source list the mod made (the three kinds above), in both forms.
+        own_lists: Vec<OwnList>,
+        /// The form those lists are in: their controller sources (the controller is in use).
+        lists_pad: bool,
+        /// `host_pad = auto`: the device in use.
+        device: crate::device::Device,
+        /// Why `host_pad = auto` can't work here was logged.
+        auto_warned: bool,
+        /// Frames left to tell the game its input listeners are stale in ([`LISTENERS_STALE`]).
+        relisten: u8,
         /// Hidden mappings already looked at: (mapping, its source list then).
         lookup_seen: Vec<(usize, usize)>,
         mg_was: bool,
@@ -349,14 +394,12 @@ mod game {
         /// Held keys that don't open [talk] until they are let go: a mouse button it binds was already
         /// held for the game when they went down.
         talk_shut: Vec<u16>,
-        picker_confirm: crate::picker::Confirm,
         picker_open: bool,
         picker_scan_at: u64,
         key_taps: Vec<(u16, u64, u64)>,
         /// Settings `<` / `>` and slider steps still to press (menu.rs), and when the next may go.
         shop_hints: (bool, bool),
         shop_scan_at: u64,
-        shop_confirm_until: u64,
         lr_queue: i32,
         lr_next: u64,
         /// Keys whose `toggle:` targets are on (the key, those targets), until pressed again or
@@ -436,6 +479,11 @@ mod game {
         cfg_stamp: Option<(u64, u64)>,
         cfg_check_at: u64,
         keys: Vec<u16>,
+        map_pan_keys: [Option<u16>; 4],
+        /// The shop's previous-tab key and the ATM amount keys (Config::shop_prev_tab_key,
+        /// Config::atm_amount_keys).
+        shop_prev_key: u16,
+        atm_amount_keys: [u16; 2],
         down: BTreeMap<u16, bool>,
         presses: BTreeMap<u16, Press>,
         /// tap targets running: (action id, value, from ms, until ms) / (pad input, from, until).
@@ -505,8 +553,6 @@ mod game {
         /// Menu hover (menu.rs): installed, the plug-in's own pointer, menu trees dumped so far.
         menu_ok: bool,
         menu_ptr: (f32, f32),
-        pause_probe_at: u64,
-        menu_confirm: crate::menu_confirm::MenuConfirm,
         menu_on: bool,
         menu_dumps: u32,
         phone_on: bool,
@@ -602,6 +648,10 @@ mod game {
         // The cursor: kept in the window, out while a menu is up, back when it closes (confine.rs);
         // over the game's picture the arrow in a menu, and none in play.
         crate::confine::before(hwnd, msg, wparam, lparam);
+        if msg == crate::confine::WM_APP_SYNC_CURSOR {
+            crate::confine::after(hwnd, msg);
+            return 0;
+        }
         if msg == host::os::WM_SETCURSOR && crate::confine::set_cursor(hwnd, lparam) {
             crate::confine::after(hwnd, msg);
             return 1;
@@ -799,6 +849,9 @@ mod game {
             self.log.line(&l);
             self.keys = cfg.keys();
             self.tap_hold.clear();
+            self.map_pan_keys = cfg.map_pan_keys();
+            self.shop_prev_key = cfg.shop_prev_tab_key();
+            self.atm_amount_keys = cfg.atm_amount_keys();
             PRESSURE_ALT.store(matches!(cfg.pressure_key, Some(0x12 | 0xA4 | 0xA5)), Ordering::Relaxed);
             crate::confine::CONFINE.store(cfg.mouse.confine_cursor, Ordering::Relaxed);
             self.cfg = cfg;
@@ -998,7 +1051,12 @@ mod game {
                     let line = unsafe {
                         let binding = ((m + 0x18) as *const u32).read_unaligned();
                         let cur = ((m + 0x10) as *const usize).read_unaligned();
-                        if k.lookup_seen.contains(&(m, cur)) || k.lbmaps.iter().any(|&(mm, mine, _)| mm == m && mine == cur) {
+                        // One of the mod's own lists, caught because it holds its controller
+                        // sources (the controller is in use): bound already.
+                        if k.lookup_seen.contains(&(m, cur))
+                            || k.lbmaps.iter().any(|&(mm, mine, _)| mm == m && mine == cur)
+                            || k.own_lists.iter().any(|l| l.at == cur)
+                        {
                             continue;
                         }
                         if k.lookup_seen.len() < 512 {
@@ -1058,6 +1116,7 @@ mod game {
                                     let third = ((entries + 12 * i + 8) as *const u32).read_unaligned();
                                     ((list + 0x10 + 12 * i) as *mut [u32; 3]).write_unaligned([u32::from(key), 0xF000, third]);
                                 }
+                                adopt(&mut k.own_lists, k.lists_pad, list, cur, entries, count);
                                 ((m + 0x10) as *mut usize).write_unaligned(list);
                                 match k.lbmaps.iter().position(|&(mm, _, _)| mm == m) {
                                     Some(i) => k.lbmaps[i] = (m, list, k.lbmaps[i].2),
@@ -1243,12 +1302,7 @@ mod game {
             // Not while the game has a full rebind pending (it would replace the mappings).
             // SAFETY: a flag byte in the mapped image.
             let rebind_pending = unsafe { ((base_now + MAPPER + 0x2788) as *const u8).read_volatile() } != 0;
-            // Only override the stock keys while the ATM has focus. A custom [native]
-            // binding stays in charge, and the same actions retain their keys elsewhere.
-            let atm_screen = (!rebind_pending
-                && action_active(base_now, ATM_CONFIRM.0)
-                && ATM_AMOUNT.iter().all(|&(id, _, _)| action_active(base_now, id)))
-                .then(|| crate::menu::atm_screen(base_now)).flatten();
+            let atm_screen = crate::menu::atm_screen(base_now);
             let mut remap_atm = |(id, original, replacement)| {
                 if want.get(&id) != Some(&original) || want_combo.contains_key(&id) {
                     return false;
@@ -1256,10 +1310,13 @@ mod game {
                 want.insert(id, replacement);
                 true
             };
-            let atm_confirm = atm_screen.is_some() && remap_atm(ATM_CONFIRM);
             let mut atm_amount = [false; 2];
-            if atm_screen == Some(crate::menu::AtmScreen::Amount) {
-                atm_amount = ATM_AMOUNT.map(&mut remap_atm);
+            if atm_screen == Some(crate::menu::AtmScreen::Amount) && !rebind_pending
+                && k.cfg.atm_amount_moves() != [false; 2]
+                && action_active(base_now, GAME_MENU_ACCEPT)
+                && atm_amount_targets(k.atm_amount_keys).iter().all(|&(id, _, _)| action_active(base_now, id))
+            {
+                atm_amount = atm_amount_targets(k.atm_amount_keys).map(&mut remap_atm);
             }
             let mut changed = false;
             let (mut fresh, mut again) = (0u32, 0u32);
@@ -1267,6 +1324,27 @@ mod game {
             // objects; every pointer is checked before it is followed, and a mapping is only
             // touched while it is in its action's current mapping array.
             unsafe {
+                // `host_pad = auto`, the device in use changed: every list of the mod's gets its
+                // controller sources, or its keys again (OwnList), and the routing is rebuilt.
+                if k.lists_pad != k.device.pad {
+                    k.lists_pad = k.device.pad;
+                    for l in &k.own_lists {
+                        l.write(k.lists_pad);
+                    }
+                    // With their controller sources the lists look like hidden mappings to the
+                    // lookup hook: it rests until the keys are back.
+                    crate::srclookup::set_paused(k.lists_pad);
+                    changed = true;
+                    // The game's listeners are filed by source: it files them again.
+                    ((base_now + LISTENERS_STALE) as *mut u8).write(1);
+                    k.relisten = RELISTEN_FRAMES;
+                    let l = alloc::format!(
+                        "DEVICE {} binding lists hold their {}",
+                        k.own_lists.len(),
+                        if k.lists_pad { "controller sources" } else { "keys again" }
+                    );
+                    k.log.line(&l);
+                }
                 if !want.is_empty() {
                     let get_id: unsafe extern "system" fn(usize) -> u8 = core::mem::transmute(base_now + GET_DEVICE_ID);
                     let dev = get_id(base_now + KEYBOARD_DEVICE);
@@ -1357,6 +1435,7 @@ mod game {
                                 let kc = if i > 0 { second.unwrap_or(key) } else { key };
                                 ((list + 0x10 + 12 * i) as *mut [u32; 3]).write_unaligned([u32::from(kc), 0xF000, third]);
                             }
+                            adopt(&mut k.own_lists, k.lists_pad, list, cur, entries, count);
                             ((m + 0x10) as *mut usize).write_unaligned(list);
                             rec.1.push((list, cur));
                             changed = true;
@@ -1415,6 +1494,7 @@ mod game {
                             for (i, &(key, neg)) in halves.iter().enumerate() {
                                 ((list + 0x10 + 12 * i) as *mut [u32; 3]).write_unaligned([u32::from(key), 0xF000, third0 | u32::from(neg)]);
                             }
+                            adopt(&mut k.own_lists, k.lists_pad, list, cur, entries, count);
                             ((m + 0x10) as *mut usize).write_unaligned(list);
                             rec.1.push((list, cur));
                             changed = true;
@@ -1478,8 +1558,7 @@ mod game {
                 }
                 let is_bound = |(id, _, key)| k.keybound.get(&id).is_some_and(|(vk, lists)| *vk == key && !lists.is_empty());
                 runtime::set_atm_hints(
-                    atm_confirm && is_bound(ATM_CONFIRM),
-                    [0, 1].map(|i| atm_amount[i] && is_bound(ATM_AMOUNT[i])),
+                    [0, 1].map(|i| atm_amount[i] && is_bound(atm_amount_targets(k.atm_amount_keys)[i])),
                 );
                 if changed {
                     let mark: unsafe extern "system" fn(usize) = core::mem::transmute(base_now + MARK_ROUTING_DIRTY);
@@ -1663,6 +1742,20 @@ mod game {
         k.log.flush();
     }
 
+    /// The game's own "the bindings changed" byte. Its control update sets it when it applies a
+    /// binding change (0x141C82242) and clears it at the start of the next one (0x142232C80);
+    /// while it is set, the registry of input listeners (prompts and the like, filed by the input
+    /// sources of their actions) is filed again from the bindings (0x14097C340). A change of
+    /// sources without it leaves a listener under its old sources: it isn't found there when it
+    /// goes, and the game walks a dead object (0x140613B56).
+    const LISTENERS_STALE: usize = 0x0AB7_B151;
+    /// The registry's read of that byte (cmp byte [rip+..], 1): `host_pad = auto` needs it there.
+    const LISTENERS_STALE_READ: (usize, [u8; 7]) = (0x0097_C37C, [0x80, 0x3D, 0xCE, 0xED, 0x1F, 0x0A, 0x01]);
+    /// The mapper's routing-dirty byte (MARK_ROUTING_DIRTY sets it, the rebuild clears it).
+    const ROUTING_DIRTY: usize = 0x0AB7_7B90 + 0x2787;
+    /// Frames the byte is set for after a change of sources, at most.
+    const RELISTEN_FRAMES: u8 = 30;
+
     /// The per-frame step: keys, state, actions, mouse.
     fn tick(k: &mut Controls) {
         let base = host::hooks::game_base();
@@ -1740,6 +1833,67 @@ mod game {
             }
         }
 
+        // The device in use (`host_pad = auto`, device.rs): the keyboard and mouse, until the host
+        // writes pad input while they are quiet (a controller); then the controller, until a key,
+        // a mouse button, a wheel notch or the mouse moving. The spare keys (F13-F24) are the
+        // mod's own presses. Only where this step runs after the game's input update: the binding
+        // lists then change between two updates, never inside one.
+        let pad_seen = hooks::take_host_pad_seen();
+        let moved = camera::take_moved();
+        let spare = |c: usize| (0x7C..=0x87).contains(&c);
+        let keys_down = wheel != 0
+            || held.iter().any(|&c| !spare(usize::from(c)))
+            || table.0.iter().enumerate().any(|(c, &d)| d & KEY_DOWN != 0 && !spare(c));
+        let auto = k.cfg.host_pad == config::HostPad::Auto;
+        // SAFETY: the game image is mapped at `base`; seven bytes of its code.
+        let auto_ok = k.installed.pad
+            && k.installed.input
+            && auto
+            && unsafe { core::slice::from_raw_parts((base + LISTENERS_STALE_READ.0) as *const u8, 7) } == LISTENERS_STALE_READ.1;
+        if auto && !auto_ok && !k.auto_warned {
+            k.auto_warned = true;
+            k.log.line("DEVICE host_pad = auto needs the pad hooks, the input update hook and the supported build's listener registry, which are not all there: the host's pad is ignored");
+        }
+        let switched = if auto && auto_ok {
+            k.device.step(now, keys_down, moved, pad_seen && focus.is_some())
+        } else {
+            k.device.reset()
+        };
+        let pad_mode = k.device.pad;
+        if switched {
+            k.log.line(if pad_mode {
+                "DEVICE controller in use: the host's pad goes through, the native keys' actions are on their controller buttons"
+            } else {
+                "DEVICE keyboard and mouse in use: the host's pad is ignored, the native keys have their actions"
+            });
+            if pad_mode {
+                k.toggled.clear();
+                k.wheel_queue = 0;
+            }
+            runtime::set_pad_in_use(pad_mode);
+            if pad_mode {
+                k.log.line(if runtime::pad_is_playstation() {
+                    "DEVICE a PlayStation controller is connected: prompts show its buttons"
+                } else {
+                    "DEVICE no PlayStation controller found: prompts keep the game's Xbox buttons"
+                });
+            }
+            // The slow work changes the lists: now, in this frame.
+            runtime::slow_now();
+        }
+        if pad_mode {
+            held.clear();
+        }
+        // The lists changed their sources: the game files its input listeners again, in every
+        // frame until the routing is rebuilt (the slow work set the byte for this one).
+        if k.relisten != 0 {
+            // SAFETY: bytes of the supported image (LISTENERS_STALE_READ matched before any change).
+            unsafe {
+                ((base + LISTENERS_STALE) as *mut u8).write(1);
+                k.relisten = crate::device::relisten_left(k.relisten, ((base + ROUTING_DIRTY) as *const u8).read() != 0);
+            }
+        }
+
         // State.
         // SAFETY: the supported image is mapped at `base`; plain reads of the game's player data.
         let (own_pad, in_vehicle, driver, kind) = unsafe { play_state(base) };
@@ -1795,7 +1949,7 @@ mod game {
             }
             k.tap_hold.clear();
         }
-        // The world map (worldmap.rs): W A S D pan it, the wheel zooms it, a left-button drag pans
+        // The world map (worldmap.rs): movement keys pan it, the wheel zooms it, a left-button drag pans
         // it; a left click without a drag does what [menu] says (accept: a waypoint).
         let on_map = state == "menu" && k.installed_map && crate::worldmap::open(now, 300);
         let mut map_click: Option<u16> = None;
@@ -1806,8 +1960,7 @@ mod game {
         if on_map {
             let dt = if k.map_open { now.saturating_sub(k.map_step_ms).min(100) } else { 0 };
             k.map_step_ms = now;
-            let key = |c: u8| held.contains(&u16::from(c));
-            let (x, y) = (i32::from(key(b'D')) - i32::from(key(b'A')), i32::from(key(b'S')) - i32::from(key(b'W')));
+            let (x, y) = crate::worldmap::take_pan(&mut held, k.map_pan_keys);
             if (x, y) == (0, 0) || focus.is_none() {
                 k.map_pan_run = None;
             } else {
@@ -1930,7 +2083,7 @@ mod game {
         }
         // Menus (not the map): the pointer moves the focus (menu.rs). A left click only goes through
         // over something the pointer can focus (as the pointer last found it).
-        let menu_here = k.menu_ok && k.cfg.mouse.menu_hover && state == "menu" && !on_map && focus.is_some();
+        let menu_here = k.menu_ok && k.cfg.mouse.menu_hover && state == "menu" && !on_map && focus.is_some() && !pad_mode;
         crate::menu::set_button(menu_here && k.menu_on && held.contains(&0x01));
         // Settings `<` / `>`, slider bars and the scrollbar take the left button instead of accept.
         let on_control = menu_here && k.menu_on && crate::menu::on_control();
@@ -1977,14 +2130,14 @@ mod game {
             }
         }
         let shop_ready = focus.is_some() && state == "foot" && !minigame && !phone_here;
-        let space_pressed = held.contains(&0x20) && !k.down.get(&0x20).copied().unwrap_or(false);
-        let q_pressed = held.contains(&0x51) && !k.down.get(&0x51).copied().unwrap_or(false);
+        let prev_tab = k.shop_prev_key;
+        let q_pressed = held.contains(&prev_tab) && !k.down.get(&prev_tab).copied().unwrap_or(false);
         let shop_accept_active = || !action_active(base, 0x29E) // FEED_MESSAGE_ACCEPT is a separate dialog.
             && (action_active(base, 0x1A9) || action_active(base, 0x18C)); // GAME_MENU_ACCEPT / FRONTEND_ACCEPT
         if !shop_ready {
             k.shop_hints = (false, false);
             k.shop_scan_at = 0;
-        } else if space_pressed || q_pressed || now >= k.shop_scan_at {
+        } else if q_pressed || now >= k.shop_scan_at {
             k.shop_hints = if crate::menu::shop_open(base) {
                 (
                     action_active(base, 0x1B1) || action_active(base, 0x1C5), // GAME_MENU_TAB_LEFT[_ALT]
@@ -2001,30 +2154,15 @@ mod game {
             // In this shop context Q reaches the old Tab binding.
             held.retain(|&code| code != 0x09);
         }
-        if !shop_accept || held.contains(&0x0D) {
-            k.shop_confirm_until = 0;
-        } else if space_pressed {
-            k.shop_confirm_until = now + 65;
-        }
-        if now < k.shop_confirm_until && (!crate::menu::shop_open(base) || !shop_accept_active()) {
-            k.shop_confirm_until = 0;
-        }
-        let space = table.0[0x20] & KEY_DOWN != 0;
-        let enter = 0x0D;
         let picker_ready = world && shop_ready && !shop_accept
             && !held.contains(&0xA2); // Left Ctrl cancels by default.
         if !picker_ready {
             k.picker_open = false;
             k.picker_scan_at = 0;
-        } else if now >= k.picker_scan_at || k.picker_confirm.fresh_press(space) {
+        } else if now >= k.picker_scan_at {
             k.picker_open = picker_is_active(base);
             k.picker_scan_at = now + 80;
         }
-        let picker_alias = k.picker_open && k.kb_dev < 32
-            && k.cfg.keybind.iter().any(|(action, code)| action == "GAME_MENU_ACCEPT" && *code == enter);
-        runtime::set_picker_space_hint(picker_alias);
-        let confirm_item = k.picker_confirm.update(space, picker_alias && table.0[usize::from(enter)] & KEY_DOWN == 0,
-            || picker_is_active(base));
         let phone_click = held.contains(&0x01);
         if !phone_here {
             k.phone_accept_until = 0;
@@ -2097,20 +2235,6 @@ mod game {
                 k.fishing_fast = false;
             }
         }
-        if focus.is_none() {
-            k.pause_probe_at = 0;
-            runtime::set_paused_hint_scan(false);
-        } else if now >= k.pause_probe_at {
-            k.pause_probe_at = now + 80;
-            runtime::set_paused_hint_scan(crate::menu::system_paused(base));
-        }
-        let file_confirm = k.menu_confirm.update(now, held.contains(&0x20), || {
-            if focus.is_some() && own_pad && !minigame && !phone_here && !held.contains(&0x0D) {
-                active_file_screen(base)
-            } else {
-                None
-            }
-        });
         let aim = k.cfg.aim_key.is_some_and(|a| held.contains(&a)) && !phone_here;
         let mut chain = k.cfg.chain(state, aim);
         // A key holding the weapon wheel (Tab = pad:LB): the [wheel] section first, no aim layer.
@@ -2222,14 +2346,8 @@ mod game {
         let mut new_presses: Vec<(u16, Vec<Target>)> = Vec::new();
         // Keys the mod presses in the game's input queue this tick.
         let mut virt: Vec<u16> = phone_nav_key.into_iter().collect();
-        if file_confirm || confirm_item {
-            virt.push(enter);
-        }
         let mut weapon_ops: Vec<config::WeaponOp> = Vec::new();
-        if now < k.shop_confirm_until {
-            virt.push(0x0D); // The shop's native Enter key.
-        }
-        if shop_tabs && held.contains(&0x51) {
+        if shop_tabs && held.contains(&k.shop_prev_key) {
             virt.push(0x7C); // The native previous-tab slot (F13).
         }
         if let Some(menu) = phone_menu.as_deref() {
@@ -2244,12 +2362,20 @@ mod game {
         }
         // The wheel on a scope's zoom keys: one press for as long as it turns (scope.rs), not the
         // queued notches; none of those are left to switch weapons when the aim ends.
-        let zoom_keys = [config::WHEEL_UP, config::WHEEL_DOWN].map(|code| {
+        let passenger = state == "passenger" && kind == 5 && focus.is_some()
+            && !phone_here && !minigame && !wheel_key && layers.is_empty();
+        hooks::learn::set_tracking(hooks::learn::BINOCULAR_READS, passenger);
+        let mut zoom_keys = [config::WHEEL_UP, config::WHEEL_DOWN].map(|code| {
             k.cfg.lookup(&chain, code)?.iter().find_map(|t| match t.what {
                 What::Key(c) if k.cfg.keybind.iter().any(|(a, kc)| *kc == c && crate::scope::is_zoom(a)) => Some(c),
                 _ => None,
             })
         });
+        if passenger && zoom_keys == [None, None] {
+            if let Some(keys) = crate::scope::binocular_keys(&k.cfg, &chain, hooks::learn::read_within) {
+                zoom_keys = keys.map(Some);
+            }
+        }
         let mut zooming = None;
         if let ([Some(zoom_in), Some(zoom_out)], false) = (zoom_keys, phone_here) {
             held.retain(|&code| !matches!(code, config::WHEEL_UP | config::WHEEL_DOWN));
@@ -2520,7 +2646,8 @@ mod game {
             }
         }
         let [left, right] = split.unwrap_or([k.throttle; 2]);
-        hooks::set_pressure([left, right, k.throttle]);
+        // A controller's triggers have their own pressure.
+        hooks::set_pressure(if pad_mode { [1.0; 3] } else { [left, right, k.throttle] });
         if left.min(right).min(k.throttle) < 1.0 && !k.cfg.pressure_actions.is_empty() && now.saturating_sub(k.pressure_states_ms) >= 250 {
             k.pressure_states_ms = now;
             let mut states: Vec<(usize, usize)> = Vec::new();
@@ -2535,17 +2662,20 @@ mod game {
 
         // The mouse (only for the game's own window, not in menus that took the pad).
         let wheel_now = wheel_held || k.ids.wheel.is_some_and(|id| values.contains_key(&id));
-        let live = focus.is_some() && state != "menu" && !phone_here;
-        crate::confine::PLAY.store(focus.is_some() && state != "menu", Ordering::Relaxed);
+        let live = focus.is_some() && state != "menu" && !phone_here && !pad_mode;
+        let play_cursor = focus.is_some() && state != "menu";
         let menu_blocks_look = k.picker_open || shop_accept;
         let native = k.cfg.mouse.camera == CameraMode::Native && crate::LOOK_HOOKED.load(Ordering::Relaxed);
         camera::NATIVE_Y_FACTOR.store(k.cfg.mouse.vertical_sensitivity.to_bits(), Ordering::Relaxed);
-        camera::NO_COAST.store(k.cfg.mouse.no_coast, Ordering::Relaxed);
+        // With a controller the right stick looks as the game has it: coasting, the vehicle
+        // camera swinging back.
+        camera::NO_COAST.store(k.cfg.mouse.no_coast && !pad_mode, Ordering::Relaxed);
         camera::BYPASS_ON.store(native, Ordering::Relaxed);
-        camera::IN_VEHICLE.store(in_vehicle, Ordering::Relaxed);
+        camera::IN_VEHICLE.store(in_vehicle && !pad_mode, Ordering::Relaxed);
         camera::AUTO_CENTER_MODE.store(k.cfg.mouse.vehicle_auto_center, Ordering::Relaxed);
         crate::worldmap::DRAG_INVERT.store(k.cfg.map_drag_invert, Ordering::Relaxed);
         let mut rec_mouse = (0, 0);
+        let mut want_out = false;
         // The pressure meter open (a tap of the pressure key opens / closes it, holding the key
         // opens it while held): the mouse's up / down sets the meter (up = more) and nothing else
         // gets the mouse meanwhile. The meter shows on screen while it is open.
@@ -2703,7 +2833,7 @@ mod game {
                     }
                 }
                 crate::menu::set_pointer(true, k.menu_ptr.0, k.menu_ptr.1);
-                crate::confine::WANT_OUT.store(k.cfg.mouse.menu_cursor, Ordering::Relaxed);
+                want_out = k.cfg.mouse.menu_cursor;
                 if !k.menu_on {
                     k.menu_on = true;
                     k.log.line("MENU hover on: the item under the mouse gets the focus");
@@ -2754,9 +2884,7 @@ mod game {
                 hooks::set_right_stick(None);
             }
         }
-        if !menu_here {
-            crate::confine::WANT_OUT.store(false, Ordering::Relaxed);
-        }
+        crate::confine::sync_state(focus, play_cursor, want_out, now);
         match rstick.get() {
             Some(rs) => {
                 hooks::set_right_stick(Some(rs));
@@ -3075,7 +3203,11 @@ mod game {
             }
             hooks::set_suppress(mask);
             hooks::set_take_keys(true);
-            hooks::set_drop_host_pad(k.cfg.host_pad_ignored);
+            hooks::set_drop_host_pad(match k.cfg.host_pad {
+                config::HostPad::Ignore => true,
+                config::HostPad::Keep => false,
+                config::HostPad::Auto => !pad_mode,
+            });
         }
         k.last = next_last;
 
@@ -3443,7 +3575,7 @@ mod game {
             }
             let installed_map = match hooks::install_map(base, host::hooks::game_size()) {
                 Ok(taken) => {
-                    log.line("MAP W A S D and a left-button drag pan the world map, the wheel zooms it (the map's own camera)");
+                    log.line("MAP movement keys and a left-button drag pan the world map, the wheel zooms it (the map's own camera)");
                     if taken > 0 {
                         let l = alloc::format!("MAP took {taken} map call(s) over from another mod (the host's own map mouse): truekeys drives the map");
                         log.line(&l);
@@ -3531,6 +3663,9 @@ mod game {
                 cfg_stamp: None,
                 cfg_check_at: 0,
                 keys: Vec::new(),
+                map_pan_keys: [None; 4],
+                shop_prev_key: 0x51,
+                atm_amount_keys: [0x41, 0x44],
                 down: BTreeMap::new(),
                 presses: BTreeMap::new(),
                 learns: Vec::new(),
@@ -3551,6 +3686,11 @@ mod game {
                 keycombo: BTreeMap::new(),
                 axisbound: BTreeMap::new(),
                 lbmaps: Vec::new(),
+                own_lists: Vec::new(),
+                lists_pad: false,
+                device: crate::device::Device::default(),
+                auto_warned: false,
+                relisten: 0,
                 lookup_seen: Vec::new(),
                 mg_was: false,
                 meditation: false,
@@ -3558,13 +3698,11 @@ mod game {
                 kb_dev: 0xFF,
                 virt_down: Vec::new(),
                 talk_shut: Vec::new(),
-                picker_confirm: Default::default(),
                 picker_open: false,
                 picker_scan_at: 0,
                 key_taps: Vec::new(),
                 shop_hints: (false, false),
                 shop_scan_at: 0,
-                shop_confirm_until: 0,
                 lr_queue: 0,
                 lr_next: 0,
                 toggled: Vec::new(),
@@ -3649,8 +3787,6 @@ mod game {
                 slots: crate::weapons::Slots::new(),
                 menu_ok,
                 menu_ptr: (0.5, 0.5),
-                pause_probe_at: 0,
-                menu_confirm: crate::menu_confirm::MenuConfirm::default(),
                 menu_on: false,
                 menu_dumps: 0,
                 phone_on: false,
@@ -3752,43 +3888,49 @@ mod game {
 
         static STARTED: AtomicBool = AtomicBool::new(false);
         static SLOW_AT: AtomicU64 = AtomicU64::new(0);
-        static PAUSED_HINT_SCAN: AtomicBool = AtomicBool::new(false);
-        pub(crate) fn set_paused_hint_scan(paused: bool) {
-            PAUSED_HINT_SCAN.store(paused, Ordering::Relaxed);
+
+        /// The slow work runs in this frame (the device in use changed: the lists follow).
+        pub(crate) fn slow_now() {
+            SLOW_AT.store(0, Ordering::Relaxed);
         }
 
-        pub fn paused_hint_scan() -> bool {
-            PAUSED_HINT_SCAN.load(Ordering::Relaxed)
+        static PAD_IN_USE: AtomicBool = AtomicBool::new(false);
+
+        static PAD_PLAYSTATION: AtomicBool = AtomicBool::new(false);
+
+        pub(crate) fn set_pad_in_use(pad: bool) {
+            if pad {
+                PAD_PLAYSTATION.store(host::os::sony_pad_connected(), Ordering::Relaxed);
+            }
+            PAD_IN_USE.store(pad, Ordering::Relaxed);
         }
 
-        pub fn pause_menu_open(base: usize) -> bool {
-            crate::menu::pause_menu_open(base)
+        /// The controller in use is a PlayStation one, as far as Windows shows (looked up each
+        /// time a controller takes over): prompts get its buttons' pictures (glyphs.rs).
+        pub fn pad_is_playstation() -> bool {
+            PAD_PLAYSTATION.load(Ordering::Relaxed)
         }
 
-        // Called from the hint resolver, which can run before the input mappings activate.
-        pub fn file_hint_action(base: usize) -> Option<&'static str> {
-            crate::menu::file_picker_screen(base).map(|screen| screen.file_hint_action())
+        /// `host_pad = auto` with a controller in use: prompts keep the game's own buttons (glyphs.rs).
+        pub fn pad_in_use() -> bool {
+            PAD_IN_USE.load(Ordering::Relaxed)
+        }
+        /// The ATM's amount screen is up. Its prompt is drawn as the screen opens, a step before
+        /// the controls move the amount keys, so the keycaps ask here too (glyphs.rs).
+        pub fn atm_amount_screen(base: usize) -> bool {
+            crate::menu::atm_screen(base) == Some(crate::menu::AtmScreen::Amount)
         }
 
         static ATM_HINTS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
-        pub(crate) fn set_atm_hints(confirm: bool, amount: [bool; 2]) {
-            ATM_HINTS.store(u8::from(confirm) | (u8::from(amount[0]) << 1) | (u8::from(amount[1]) << 2), Ordering::Relaxed);
+        /// The ATM amount keys moved to the walk keys (`Config::atm_amount_keys`).
+        pub(crate) fn set_atm_hints(amount: [bool; 2]) {
+            ATM_HINTS.store(u8::from(amount[0]) | (u8::from(amount[1]) << 1), Ordering::Relaxed);
         }
 
-        pub fn atm_hints() -> (bool, [bool; 2]) {
+        pub fn atm_hints() -> [bool; 2] {
             let hints = ATM_HINTS.load(Ordering::Relaxed);
-            (hints & 1 != 0, [hints & 2 != 0, hints & 4 != 0])
-        }
-
-        static PICKER_SPACE_HINT: AtomicBool = AtomicBool::new(false);
-
-        pub(crate) fn set_picker_space_hint(open: bool) {
-            PICKER_SPACE_HINT.store(open, Ordering::Relaxed);
-        }
-
-        pub fn picker_space_hint() -> bool {
-            PICKER_SPACE_HINT.load(Ordering::Relaxed)
+            [hints & 1 != 0, hints & 2 != 0]
         }
 
         static WHEEL_OPEN: AtomicBool = AtomicBool::new(false);
