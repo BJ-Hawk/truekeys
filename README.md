@@ -235,7 +235,8 @@ these copies on Uninstall.
   `truekeys-timeline-<n>.txt`. Notes behind these: [docs/research](docs/research/native-input-notes.md).
 - **Fishing:** Scroll down (toward you) to reel in and up to pay out. Each notch turns the
   reel input by 30° while luring and 90° after a successful hook. Left Alt can temporarily
-  select the faster rate. Both reel prompts show the scroll-wheel icon.
+  select the faster rate. Both reel prompts show the scroll-wheel icon. While a fish is on the
+  line, A / D steer it (the "Control" prompt).
 
 ### Default controls
 
