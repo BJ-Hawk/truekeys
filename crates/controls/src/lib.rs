@@ -1301,6 +1301,7 @@ mod game {
             };
             let mut atm_amount = [false; 2];
             if atm_screen == Some(crate::menu::AtmScreen::Amount) && !rebind_pending
+                && k.cfg.atm_amount_moves() != [false; 2]
                 && action_active(base_now, GAME_MENU_ACCEPT)
                 && atm_amount_targets(k.atm_amount_keys).iter().all(|&(id, _, _)| action_active(base_now, id))
             {
@@ -3864,6 +3865,12 @@ mod game {
         pub fn pad_in_use() -> bool {
             PAD_IN_USE.load(Ordering::Relaxed)
         }
+        /// The ATM's amount screen is up. Its prompt is drawn as the screen opens, a step before
+        /// the controls move the amount keys, so the keycaps ask here too (glyphs.rs).
+        pub fn atm_amount_screen(base: usize) -> bool {
+            crate::menu::atm_screen(base) == Some(crate::menu::AtmScreen::Amount)
+        }
+
         static ATM_HINTS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
         /// The ATM amount keys moved to the walk keys (`Config::atm_amount_keys`).

@@ -965,6 +965,14 @@ impl Config {
         keys
     }
 
+    /// Which ATM amount actions the controls move to [`Config::atm_amount_keys`] on the amount
+    /// screen: those still on their stock D-pad keys (Left / Right) in [native]. A player's own
+    /// binding is left alone.
+    pub fn atm_amount_moves(&self) -> [bool; 2] {
+        let first = |action: &str| self.keybind.iter().find(|(a, _)| a == action).map(|&(_, k)| k);
+        [("GAME_MENU_DECREASE_AMOUNT", 0x25), ("GAME_MENU_INCREASE_AMOUNT", 0x27)].map(|(a, stock)| first(a) == Some(stock))
+    }
+
     /// The ATM amount screen's decrease / increase keys: walk left / right (A / D in the stock
     /// layout), so a remapped layout (Q / D on AZERTY) steps the amount with its own keys.
     pub fn atm_amount_keys(&self) -> [u16; 2] {
@@ -1136,6 +1144,7 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         let (stock, _) = Config::parse(include_str!("../../../config/truekeys.ini"));
         assert_eq!(stock.atm_amount_keys(), [0x41, 0x44]);
         assert_eq!(stock.shop_prev_tab_key(), 0x51);
+        assert_eq!(stock.atm_amount_moves(), [true, true]);
 
         // AZERTY: walk on Z Q S D, previous tab moved to A.
         let text = "[foot]\nZ = MOVE_UP_ONLY\nQ = MOVE_LR*-1\nS = MOVE_DOWN_ONLY\nD = MOVE_LR\n[menu : -]\nA = key:F13\n";
@@ -1148,6 +1157,10 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         let (bare, _) = Config::parse("[foot]\nZ = MOVE_UP_ONLY\n[menu : -]\nMouse2 = key:F13\n");
         assert_eq!(bare.atm_amount_keys(), [0x41, 0x44]);
         assert_eq!(bare.shop_prev_tab_key(), 0x51);
+
+        // The player's own amount keys stay theirs: only the one still on its D-pad key moves.
+        let (own, _) = Config::parse("[native]\nPageUp = GAME_MENU_DECREASE_AMOUNT\nRight = GAME_MENU_INCREASE_AMOUNT\n");
+        assert_eq!(own.atm_amount_moves(), [false, true]);
     }
 
     #[test]

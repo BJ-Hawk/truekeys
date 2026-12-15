@@ -435,14 +435,23 @@ fn log_unknown(token: &str, site: &str, found: impl core::fmt::Display) {
 }
 
 fn atm_amount_icons() -> Option<[u32; 2]> {
-    let remapped = truekeys_controls::runtime::atm_hints();
-    if remapped == [false; 2] {
+    let mut remapped = truekeys_controls::runtime::atm_hints();
+    // The prompt is drawn as the amount screen opens, a step before the controls move the keys
+    // (and nothing draws it again until the screen changes): show the keys they are moving to.
+    let opening = remapped == [false; 2] && truekeys_controls::runtime::atm_amount_screen(game_base());
+    if remapped == [false; 2] && !opening {
         return None;
     }
     let mut guard = STATE.try_lock()?;
     let st = guard.as_mut()?;
     st.url?;
     refresh(st);
+    if opening {
+        remapped = st.cfg.atm_amount_moves();
+        if remapped == [false; 2] {
+            return None;
+        }
+    }
     let walk = st.cfg.atm_amount_keys();
     let [left, right] = [
         ("GAME_MENU_DECREASE_AMOUNT", remapped[0], walk[0]),
