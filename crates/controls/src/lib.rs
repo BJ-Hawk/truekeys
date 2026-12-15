@@ -433,6 +433,7 @@ mod game {
         cfg_stamp: Option<(u64, u64)>,
         cfg_check_at: u64,
         keys: Vec<u16>,
+        map_pan_keys: [Option<u16>; 4],
         down: BTreeMap<u16, bool>,
         presses: BTreeMap<u16, Press>,
         /// tap targets running: (action id, value, from ms, until ms) / (pad input, from, until).
@@ -795,6 +796,7 @@ mod game {
             );
             self.log.line(&l);
             self.keys = cfg.keys();
+            self.map_pan_keys = cfg.map_pan_keys();
             PRESSURE_ALT.store(matches!(cfg.pressure_key, Some(0x12 | 0xA4 | 0xA5)), Ordering::Relaxed);
             crate::confine::CONFINE.store(cfg.mouse.confine_cursor, Ordering::Relaxed);
             self.cfg = cfg;
@@ -1787,7 +1789,7 @@ mod game {
                 k.log.line("TOGGLE all off (state changed)");
             }
         }
-        // The world map (worldmap.rs): W A S D pan it, the wheel zooms it, a left-button drag pans
+        // The world map (worldmap.rs): movement keys pan it, the wheel zooms it, a left-button drag pans
         // it; a left click without a drag does what [menu] says (accept: a waypoint).
         let on_map = state == "menu" && k.installed_map && crate::worldmap::open(now, 300);
         let mut map_click: Option<u16> = None;
@@ -1798,8 +1800,7 @@ mod game {
         if on_map {
             let dt = if k.map_open { now.saturating_sub(k.map_step_ms).min(100) } else { 0 };
             k.map_step_ms = now;
-            let key = |c: u8| held.contains(&u16::from(c));
-            let (x, y) = (i32::from(key(b'D')) - i32::from(key(b'A')), i32::from(key(b'S')) - i32::from(key(b'W')));
+            let (x, y) = crate::worldmap::take_pan(&mut held, k.map_pan_keys);
             if (x, y) == (0, 0) || focus.is_none() {
                 k.map_pan_run = None;
             } else {
@@ -3405,7 +3406,7 @@ mod game {
             }
             let installed_map = match hooks::install_map(base, host::hooks::game_size()) {
                 Ok(taken) => {
-                    log.line("MAP W A S D and a left-button drag pan the world map, the wheel zooms it (the map's own camera)");
+                    log.line("MAP movement keys and a left-button drag pan the world map, the wheel zooms it (the map's own camera)");
                     if taken > 0 {
                         let l = alloc::format!("MAP took {taken} map call(s) over from another mod (the host's own map mouse): truekeys drives the map");
                         log.line(&l);
@@ -3493,6 +3494,7 @@ mod game {
                 cfg_stamp: None,
                 cfg_check_at: 0,
                 keys: Vec::new(),
+                map_pan_keys: [None; 4],
                 down: BTreeMap::new(),
                 presses: BTreeMap::new(),
                 learns: Vec::new(),
