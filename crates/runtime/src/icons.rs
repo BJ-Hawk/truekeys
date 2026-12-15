@@ -13,6 +13,26 @@ use crate::config::{Config, Pad, What};
 
 pub const KEYCAP_BASE: u32 = 1000;
 
+/// The library's pictures for a controller in use (tools/build_icon_library.py), besides the
+/// game's own numbers: the stick icons as a controller has them (the game's numbers hold keyboard
+/// & mouse pictures), and every pad and stick icon as a PlayStation controller has it.
+pub const PAD_STICK_BASE: u32 = 3000;
+pub const PLAYSTATION_BASE: u32 = 4000;
+const PAD_ICONS: [u32; 20] = [4, 5, 6, 7, 8, 9, 10, 11, 16, 25, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39];
+const STICK_ICONS: [u32; 18] = [12, 13, 14, 15, 17, 18, 19, 20, 58, 21, 22, 23, 24, 26, 27, 28, 29, 59];
+
+/// The picture a game icon number gets while a controller is in use.
+pub fn pad_icon(icon: u32, playstation: bool) -> u32 {
+    let stick = STICK_ICONS.contains(&icon);
+    if playstation && (stick || PAD_ICONS.contains(&icon)) {
+        PLAYSTATION_BASE + icon
+    } else if stick {
+        PAD_STICK_BASE + icon
+    } else {
+        icon
+    }
+}
+
 pub fn picker_accept_keycap(keycaps: &[u16], icon: u32) -> Option<u32> {
     let key = icon.checked_sub(KEYCAP_BASE).and_then(|index| keycaps.get(index as usize));
     // The builder may supply the raw controller A icon or an already resolved keycap.
@@ -215,6 +235,19 @@ pub fn key_for_action(cfg: &Config, state: &str, action: &str) -> Option<u16> {
         }
     }
     let native = cfg.keybind.iter().find(|(n, _)| n == action).map(|&(_, k)| k)?;
+    // The observation sequence keeps the passenger state. Mirror the
+    // conditional wheel route for its zoom prompts, without relabelling
+    // regular passenger controls or the player's custom wheel bindings.
+    if state == "passenger" && action.starts_with("SNIPER_ZOOM_") {
+        if let Some([up, down]) = cfg.binocular_keys(&cfg.chain(state, false)) {
+            if native == up {
+                return Some(crate::config::WHEEL_UP);
+            }
+            if native == down {
+                return Some(crate::config::WHEEL_DOWN);
+            }
+        }
+    }
     if state == "menu" && native == 0x0D && is_menu_accept(action) && menu_space_alias(cfg) {
         return Some(0x20);
     }
@@ -245,11 +278,18 @@ pub fn is_paired_axis(action: &str) -> bool {
     matches!(action, "GAME_MENU_LEFT_AXIS_X" | "ID_132")
 }
 
+/// The shop's previous / next tab keys: [menu]'s previous-tab key (Q) and the [native] key of
+/// GAME_MENU_TAB_RIGHT (E).
+pub fn shop_tab_keys(cfg: &Config) -> [u16; 2] {
+    let next = cfg.keybind.iter().find(|(action, _)| action == "GAME_MENU_TAB_RIGHT").map_or(0x45, |&(_, key)| key);
+    [cfg.shop_prev_tab_key(), next]
+}
+
 /// The shop's own action labels follow the native keys routed by the controls.
-pub fn shop_hint_key(action: &str, tabs: bool, accept: bool) -> Option<u16> {
+pub fn shop_hint_key(action: &str, tabs: bool, accept: bool, tab_keys: [u16; 2]) -> Option<u16> {
     match action {
-        "FRONTEND_LB" | "GAME_MENU_TAB_LEFT" | "GAME_MENU_TAB_LEFT_ALT" if tabs => Some(0x51),
-        "FRONTEND_RB" | "GAME_MENU_TAB_RIGHT" | "GAME_MENU_TAB_RIGHT_ALT" if tabs => Some(0x45),
+        "FRONTEND_LB" | "GAME_MENU_TAB_LEFT" | "GAME_MENU_TAB_LEFT_ALT" if tabs => Some(tab_keys[0]),
+        "FRONTEND_RB" | "GAME_MENU_TAB_RIGHT" | "GAME_MENU_TAB_RIGHT_ALT" if tabs => Some(tab_keys[1]),
         "FRONTEND_ACCEPT" | "GAME_MENU_ACCEPT" | "FRONTEND_RDOWN" if accept => Some(0x20),
         _ => None,
     }
@@ -358,6 +398,19 @@ pub fn fishing_reel_hint(token: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_controller_in_use_gets_its_own_pictures() {
+        use super::{pad_icon, PAD_STICK_BASE, PLAYSTATION_BASE};
+        // A (30) and the left stick up (12): an Xbox pad keeps the game's button, a PlayStation
+        // one gets its own; the sticks never keep the keyboard & mouse pictures.
+        assert_eq!((pad_icon(30, false), pad_icon(30, true)), (30, PLAYSTATION_BASE + 30));
+        assert_eq!((pad_icon(12, false), pad_icon(12, true)), (PAD_STICK_BASE + 12, PLAYSTATION_BASE + 12));
+        // Keycaps and pictures already swapped stay.
+        for icon in [0, 1004, 2000, PAD_STICK_BASE + 12, PLAYSTATION_BASE + 30] {
+            assert_eq!((pad_icon(icon, false), pad_icon(icon, true)), (icon, icon));
+        }
+    }
+
+    #[test]
     fn picker_accept_replaces_only_the_confirm_icon() {
         use super::{picker_accept_keycap, KEYCAP_BASE};
         let keys = [0xA2, 0x20, 0x0D];
@@ -454,6 +507,10 @@ mod tests {
         // Through a spare key, pressed while aiming: the wheel zooms a scope, X switches shoulder.
         assert_eq!(a("foot", "SNIPER_ZOOM_IN_SECONDARY"), key_code("WheelUp"));
         assert_eq!(a("foot", "SNIPER_ZOOM_OUT_SECONDARY"), key_code("WheelDown"));
+        assert_eq!(a("passenger", "SNIPER_ZOOM_IN_SECONDARY"), key_code("WheelUp"));
+        assert_eq!(a("passenger", "SNIPER_ZOOM_OUT_SECONDARY"), key_code("WheelDown"));
+        assert_eq!(a("passenger", "VEH_SELECT_PREV_WEAPON"), key_code("WheelUp"));
+        assert_eq!(a("passenger", "VEH_SELECT_NEXT_WEAPON"), key_code("WheelDown"));
         assert_eq!(a("foot", "SWITCH_SHOULDER"), key_code("X"));
         assert_eq!(a("foot", "MOVE_UD"), None);
         assert_eq!(a("foot", "NOT_AN_ACTION"), None);
@@ -490,11 +547,11 @@ mod tests {
     }
     #[test]
     fn shop_hints_only_override_the_active_shop_actions() {
-        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", true, false), Some(0x51));
-        assert_eq!(shop_hint_key("GAME_MENU_TAB_RIGHT_ALT", true, false), Some(0x45));
-        assert_eq!(shop_hint_key("GAME_MENU_ACCEPT", false, true), Some(0x20));
-        assert_eq!(shop_hint_key("GAME_MENU_ACCEPT", true, false), None);
-        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", false, true), None);
-        assert_eq!(shop_hint_key("SHOP_BUY", true, true), None);
+        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", true, false, [0x51, 0x45]), Some(0x51));
+        assert_eq!(shop_hint_key("GAME_MENU_TAB_RIGHT_ALT", true, false, [0x51, 0x45]), Some(0x45));
+        assert_eq!(shop_hint_key("GAME_MENU_ACCEPT", false, true, [0x51, 0x45]), Some(0x20));
+        assert_eq!(shop_hint_key("GAME_MENU_ACCEPT", true, false, [0x51, 0x45]), None);
+        assert_eq!(shop_hint_key("GAME_MENU_TAB_LEFT", false, true, [0x51, 0x45]), None);
+        assert_eq!(shop_hint_key("SHOP_BUY", true, true, [0x51, 0x45]), None);
     }
 }
