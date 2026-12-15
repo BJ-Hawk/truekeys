@@ -281,7 +281,13 @@ unsafe extern "system" fn icon_list(a: usize, list: *mut u32, c: usize, d: usize
         core::mem::transmute(base + ICON_LIST as usize);
     let mut saved = [0u32; 6];
     let mut n = 0usize;
-    if !list.is_null() {
+    if !list.is_null() && pad_in_use() {
+        n = (list.cast::<u8>().add(0x18).cast::<u32>().read() as usize).min(6);
+        for idx in 0..n {
+            saved[idx] = list.add(idx).read();
+            list.add(idx).write(pad_icon(saved[idx]));
+        }
+    } else if !list.is_null() {
         if let Some(mut guard) = STATE.try_lock() {
             if let Some(st) = guard.as_mut() {
                 refresh(st);
@@ -330,6 +336,9 @@ pub unsafe fn install(base: usize) {
             let lib: &'static [u8] = alloc::boxed::Box::leak(lib.into_boxed_slice());
             let url = alloc::format!("memory:${:016X},{},0:truekeys_input_icons\0", lib.as_ptr() as usize, lib.len());
             st.url = Some(alloc::boxed::Box::leak(url.into_bytes().into_boxed_slice()));
+            // An older library has no pictures for a controller in use: then the game's numbers stay.
+            let class = alloc::format!("Main_Button_{}", icons::PLAYSTATION_BASE + 30);
+            PAD_PICTURES.store(lib.windows(class.len()).any(|w| w == class.as_bytes()), Ordering::Relaxed);
             log::line(format_args!("library: {LIBRARY} loaded ({} bytes), {} keycaps", lib.len(), st.keycaps.len()));
         }
         Some(_) => log::line(format_args!("library: {LIBRARY} is not a movie; the game's is used")),
@@ -514,6 +523,24 @@ fn combined_icon(st: &mut State, token: &str) -> Option<u32> {
     Some(icon)
 }
 
+/// `host_pad = auto` with a controller in use: the hooks below leave the game's own button icons.
+fn pad_in_use() -> bool {
+    truekeys_controls::runtime::pad_in_use()
+}
+
+/// The library loaded has the pictures for a controller in use (icons::pad_icon).
+static PAD_PICTURES: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The picture for a game icon number while a controller is in use: its sticks, and a
+/// PlayStation controller's buttons.
+fn pad_icon(icon: u32) -> u32 {
+    if PAD_PICTURES.load(Ordering::Relaxed) {
+        icons::pad_icon(icon, truekeys_controls::runtime::pad_is_playstation())
+    } else {
+        icon
+    }
+}
+
 /// The keycap icon for `action` in the current state (None: no key, or no keycap for it).
 fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
     if icons::fishing_reel_hint(token) {
@@ -586,7 +613,7 @@ unsafe extern "system" fn icon_resolve(this: usize, token: *const u8, list: *mut
     let base = game_base();
     let orig: unsafe extern "system" fn(usize, *const u8, *mut u32) -> u8 = core::mem::transmute(base + ICON_RESOLVE as usize);
     let r = orig(this, token, list);
-    if token.is_null() || list.is_null() {
+    if token.is_null() || list.is_null() || pad_in_use() {
         return r;
     }
     let text = c_text(token, 96);
@@ -666,6 +693,9 @@ unsafe extern "system" fn button_icon(input: u32, a: u8, b: u8) -> i32 {
     let id = orig(input, a, b);
     if id < 0 {
         return id;
+    }
+    if pad_in_use() {
+        return pad_icon(id as u32) as i32;
     }
     let Some(guard) = STATE.try_lock() else { return id };
     let Some(st) = guard.as_ref() else { return id };
@@ -751,7 +781,13 @@ fn trigger_pair_icon(action: &str, other: &str, key: Option<u16>) -> Option<u32>
 unsafe extern "system" fn gauge_icon(gauges: usize, slot: u8, icon: u32) {
     let base = game_base();
     let orig: unsafe extern "system" fn(usize, u8, u32) = core::mem::transmute(base + GAUGE_ICON as usize);
-    let shown = if gauges == 0 || slot > 1 { None } else { gauge_key(base, gauges - 8, slot as usize, icon) };
+    let shown = if pad_in_use() {
+        Some(pad_icon(icon))
+    } else if gauges == 0 || slot > 1 {
+        None
+    } else {
+        gauge_key(base, gauges - 8, slot as usize, icon)
+    };
     orig(gauges, slot, shown.unwrap_or(icon));
 }
 
@@ -788,7 +824,7 @@ unsafe extern "system" fn action_icons(action: u32, list: *mut u32) -> i32 {
     let base = game_base();
     let orig: unsafe extern "system" fn(u32, *mut u32) -> i32 = core::mem::transmute(base + ACTION_ICONS as usize);
     let n = orig(action, list);
-    if n == 1 || list.is_null() {
+    if n == 1 || list.is_null() || pad_in_use() {
         return n;
     }
     let Some(name) = action_hash(action as usize).and_then(action_by_hash) else { return n };
@@ -812,7 +848,7 @@ unsafe extern "system" fn action_icons(action: u32, list: *mut u32) -> i32 {
 unsafe extern "system" fn snap_gun_gauges(action: u32, right_stick: u8) {
     let base = game_base();
     let orig: unsafe extern "system" fn(u32, u8) = core::mem::transmute(base + SNAP_GUN_GAUGES as usize);
-    let ours = STATE.lock().as_ref().is_some_and(|st| st.url.is_some());
+    let ours = !pad_in_use() && STATE.lock().as_ref().is_some_and(|st| st.url.is_some());
     orig(action, if ours { 1 } else { right_stick });
 }
 
@@ -833,7 +869,7 @@ unsafe extern "system" fn icon_source(this: usize, name: *const u8, len: usize, 
     let base = game_base();
     let orig: IconSource = core::mem::transmute(base + ICON_SOURCE as usize);
     let n = orig(this, name, len, list, a, b, c, d, e, f, g);
-    if name.is_null() || list.is_null() {
+    if name.is_null() || list.is_null() || pad_in_use() {
         return n;
     }
     let text = c_text(name, 96);
@@ -957,7 +993,7 @@ unsafe extern "system" fn hint_pre_update(w: usize, b: usize) -> u64 {
     let base = game_base();
     let orig: unsafe extern "system" fn(usize, usize) -> u64 = core::mem::transmute(base + HINT_PRE_UPDATE as usize);
     let r = orig(w, b);
-    if w == 0 {
+    if w == 0 || pad_in_use() {
         return r;
     }
     // Widget: token C string at +0x160, flags +0x14C, icon count +0x1C8.

@@ -15,7 +15,9 @@ You are responsible for the change, not the tool.
   This holds as a stopgap too, and "for now" too.
 - No new `pad:` targets in `config/truekeys.ini`.
 - No code that writes the game's pad state, imitates a controller (XInput or otherwise) or lets the
-  host's pad through while truekeys is on. `host_pad = ignore` stays the default.
+  host's pad through while the keyboard and mouse are in use. A real controller gets the game only
+  while it is the device in use (`host_pad = auto`, the default; `crates/controls/src/device.rs`):
+  a key never reaches the game as pad input.
 - When the game only reacts to a pad button somewhere (it checks the pad itself rather than an
   action), the fix is to hook that check so it reads the game action instead. One example is
   `HIDDEN_BY_BINDING` in `crates/controls/src/lib.rs`, which sends D-pad mappings the action table

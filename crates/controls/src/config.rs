@@ -96,6 +96,18 @@ pub struct Section {
     pub binds: Vec<(u16, Vec<Target>)>,
 }
 
+/// What happens to the pad input the host gives the game (`host_pad`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostPad {
+    /// Dropped, whatever it comes from.
+    Ignore,
+    /// Let through, whatever it comes from.
+    Keep,
+    /// Dropped while the keyboard and mouse are in use, let through while a controller is
+    /// (device.rs).
+    Auto,
+}
+
 /// How the mouse turns the camera (`[mouse]`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraMode {
@@ -185,8 +197,9 @@ pub struct Config {
     pub wheel_gap_ms: u64,
     /// `host_pad = ignore`: while the plug-in is on, the pad input the host gives the game (its
     /// own keyboard / mouse to controller mapping, or a controller) is dropped, so keys act only
-    /// as truekeys.ini says. `keep`: the host's pad counts too.
-    pub host_pad_ignored: bool,
+    /// as truekeys.ini says. `keep`: the host's pad counts too. `auto`: as `ignore` until a
+    /// controller is used, which then has the game until a key or the mouse is.
+    pub host_pad: HostPad,
     /// `log_reads = on`: the run log says which actions the game starts / stops reading (finding
     /// what a new screen or minigame listens to).
     pub log_reads: bool,
@@ -242,7 +255,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, wheel_ms: 120, wheel_gap_ms: 130, host_pad_ignored: true, log_reads: false, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
+        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, wheel_ms: 120, wheel_gap_ms: 130, host_pad: HostPad::Auto, log_reads: false, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
     }
 }
 
@@ -661,10 +674,11 @@ impl Config {
                 }
             }
             "host_pad" => {
-                self.host_pad_ignored = match value.to_ascii_lowercase().as_str() {
-                    "ignore" | "off" => true,
-                    "keep" | "on" => false,
-                    _ => return Err(alloc::format!("host_pad: expected ignore or keep, not {value}")),
+                self.host_pad = match value.to_ascii_lowercase().as_str() {
+                    "auto" => HostPad::Auto,
+                    "ignore" | "off" => HostPad::Ignore,
+                    "keep" | "on" => HostPad::Keep,
+                    _ => return Err(alloc::format!("host_pad: expected auto, ignore or keep, not {value}")),
                 }
             }
             "memscan_action" if value.is_empty() => self.memscan_action = None,
@@ -1263,6 +1277,18 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert!(c.lookup(&c.chain("car", false), 0x01).is_none());
         let (_, notes) = Config::parse("[car]\nQ = toggle:tap:JUMP layer:\n");
         assert_eq!(notes.len(), 2, "{notes:?}");
+    }
+
+    #[test]
+    fn host_pad_modes() {
+        assert_eq!(Config::parse("").0.host_pad, HostPad::Auto);
+        for (text, mode) in [("auto", HostPad::Auto), ("ignore", HostPad::Ignore), ("off", HostPad::Ignore), ("keep", HostPad::Keep), ("on", HostPad::Keep)] {
+            let (c, notes) = Config::parse(&alloc::format!("[options]\nhost_pad = {text}\n"));
+            assert!(notes.is_empty(), "{notes:?}");
+            assert_eq!(c.host_pad, mode, "{text}");
+        }
+        let (c, notes) = Config::parse("[options]\nhost_pad = both\n");
+        assert_eq!((c.host_pad, notes.len()), (HostPad::Auto, 1), "{notes:?}");
     }
 
     #[test]

@@ -67,6 +67,50 @@ static REGISTER_CLASS_EX_W: Lazy = Lazy::new("user32.dll", "RegisterClassExW");
 static CREATE_WINDOW_EX_W: Lazy = Lazy::new("user32.dll", "CreateWindowExW");
 static REGISTER_RAW_INPUT_DEVICES: Lazy = Lazy::new("user32.dll", "RegisterRawInputDevices");
 static GET_MESSAGE_W: Lazy = Lazy::new("user32.dll", "GetMessageW");
+static GET_RAW_INPUT_DEVICE_LIST: Lazy = Lazy::new("user32.dll", "GetRawInputDeviceList");
+static GET_RAW_INPUT_DEVICE_INFO_W: Lazy = Lazy::new("user32.dll", "GetRawInputDeviceInfoW");
+static WINE_GET_VERSION: Lazy = Lazy::new("ntdll.dll", "wine_get_version");
+
+/// Whether a PlayStation controller is connected: a gamepad of Sony's among Windows' raw input
+/// devices, or on Linux (PengVIn, Wine) among the kernel's HID devices. False where the host
+/// hides the controller.
+pub fn sony_pad_connected() -> bool {
+    if sony_pad_in_windows_list() {
+        return true;
+    }
+    // PengVIn has no Windows device list; Wine's may show a mapped controller under another maker.
+    // Both run on Linux, where the kernel's own list has it (system calls: never on Windows).
+    (crate::native::on() || WINE_GET_VERSION.get() != 0) && crate::native::os::sony_pad_in_sysfs()
+}
+
+fn sony_pad_in_windows_list() -> bool {
+    let (list, info) = (GET_RAW_INPUT_DEVICE_LIST.get(), GET_RAW_INPUT_DEVICE_INFO_W.get());
+    if list == 0 || info == 0 {
+        return false;
+    }
+    // RAWINPUTDEVICELIST: the device's handle, its type.
+    let mut devices = [[0usize; 2]; 128];
+    let mut n = devices.len() as u32;
+    // SAFETY: GetRawInputDeviceList(list, &count, entry size): how many it wrote, -1 on failure.
+    let got = unsafe { core::mem::transmute::<usize, extern "system" fn(*mut [usize; 2], *mut u32, u32) -> u32>(list)(devices.as_mut_ptr(), &mut n, 16) };
+    if got == u32::MAX {
+        return false;
+    }
+    devices.iter().take(got as usize).any(|d| {
+        let mut i = [0u32; 8];
+        i[0] = 32;
+        let mut size = 32u32;
+        // SAFETY: GetRawInputDeviceInfoW(device, RIDI_DEVICEINFO, &info, &size).
+        let r = unsafe { core::mem::transmute::<usize, extern "system" fn(usize, u32, *mut u32, *mut u32) -> u32>(info)(d[0], 0x2000_000B, i.as_mut_ptr(), &mut size) };
+        r != 0 && r != u32::MAX && is_sony_pad(&i)
+    })
+}
+
+/// A RID_DEVICE_INFO (size, type, then a HID's vendor, product, version, usage page | usage << 16)
+/// of a HID (type 2) gamepad or joystick (page 1, usage 5 or 4) with Sony's vendor id.
+fn is_sony_pad(info: &[u32; 8]) -> bool {
+    info[1] == 2 && info[2] == 0x054C && info[5] & 0xFFFF == 1 && matches!(info[5] >> 16, 4 | 5)
+}
 static DISPATCH_MESSAGE_W: Lazy = Lazy::new("user32.dll", "DispatchMessageW");
 static POST_MESSAGE_W: Lazy = Lazy::new("user32.dll", "PostMessageW");
 static GET_CURRENT_PROCESS_ID: Lazy = Lazy::new("kernel32.dll", "GetCurrentProcessId");
@@ -561,4 +605,18 @@ pub fn api() -> Option<&'static Api> {
         *g = Some(alloc::boxed::Box::leak(alloc::boxed::Box::new(api)));
     }
     *g
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_sony_gamepad_is_told_from_other_devices() {
+        // Size, HID, vendor, product, version, usage page 1 | usage 5 (gamepad).
+        let pad = [32, 2, 0x054C, 0x0CE6, 0x100, 1 | 5 << 16, 0, 0];
+        assert!(super::is_sony_pad(&pad));
+        // Another maker's pad, Sony's headset (consumer control), a keyboard entry.
+        assert!(!super::is_sony_pad(&[32, 2, 0x045E, 0x0B12, 0x100, 1 | 5 << 16, 0, 0]));
+        assert!(!super::is_sony_pad(&[32, 2, 0x054C, 0x0CF0, 0x100, 0xC | 1 << 16, 0, 0]));
+        assert!(!super::is_sony_pad(&[32, 1, 0x054C, 0, 0, 1 | 5 << 16, 0, 0]));
+    }
 }
