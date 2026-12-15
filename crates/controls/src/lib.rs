@@ -2236,12 +2236,20 @@ mod game {
         }
         // The wheel on a scope's zoom keys: one press for as long as it turns (scope.rs), not the
         // queued notches; none of those are left to switch weapons when the aim ends.
-        let zoom_keys = [config::WHEEL_UP, config::WHEEL_DOWN].map(|code| {
+        let passenger = state == "passenger" && kind == 5 && focus.is_some()
+            && !phone_here && !minigame && !wheel_key && layers.is_empty();
+        hooks::learn::set_tracking(hooks::learn::BINOCULAR_READS, passenger);
+        let mut zoom_keys = [config::WHEEL_UP, config::WHEEL_DOWN].map(|code| {
             k.cfg.lookup(&chain, code)?.iter().find_map(|t| match t.what {
                 What::Key(c) if k.cfg.keybind.iter().any(|(a, kc)| *kc == c && crate::scope::is_zoom(a)) => Some(c),
                 _ => None,
             })
         });
+        if passenger && zoom_keys == [None, None] {
+            if let Some(keys) = crate::scope::binocular_keys(&k.cfg, &chain, hooks::learn::read_within) {
+                zoom_keys = keys.map(Some);
+            }
+        }
         let mut zooming = None;
         if let ([Some(zoom_in), Some(zoom_out)], false) = (zoom_keys, phone_here) {
             held.retain(|&code| !matches!(code, config::WHEEL_UP | config::WHEEL_DOWN));
