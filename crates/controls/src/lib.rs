@@ -599,6 +599,10 @@ mod game {
         // The cursor: kept in the window, out while a menu is up, back when it closes (confine.rs);
         // over the game's picture the arrow in a menu, and none in play.
         crate::confine::before(hwnd, msg, wparam, lparam);
+        if msg == crate::confine::WM_APP_SYNC_CURSOR {
+            crate::confine::after(hwnd, msg);
+            return 0;
+        }
         if msg == host::os::WM_SETCURSOR && crate::confine::set_cursor(hwnd, lparam) {
             crate::confine::after(hwnd, msg);
             return 1;
@@ -2500,7 +2504,7 @@ mod game {
         // The mouse (only for the game's own window, not in menus that took the pad).
         let wheel_now = wheel_held || k.ids.wheel.is_some_and(|id| values.contains_key(&id));
         let live = focus.is_some() && state != "menu" && !phone_here;
-        crate::confine::PLAY.store(focus.is_some() && state != "menu", Ordering::Relaxed);
+        let play_cursor = focus.is_some() && state != "menu";
         let menu_blocks_look = k.picker_open || shop_accept;
         let native = k.cfg.mouse.camera == CameraMode::Native && crate::LOOK_HOOKED.load(Ordering::Relaxed);
         camera::NATIVE_Y_FACTOR.store(k.cfg.mouse.vertical_sensitivity.to_bits(), Ordering::Relaxed);
@@ -2510,6 +2514,7 @@ mod game {
         camera::AUTO_CENTER_MODE.store(k.cfg.mouse.vehicle_auto_center, Ordering::Relaxed);
         crate::worldmap::DRAG_INVERT.store(k.cfg.map_drag_invert, Ordering::Relaxed);
         let mut rec_mouse = (0, 0);
+        let mut want_out = false;
         // The pressure meter open (a tap of the pressure key opens / closes it, holding the key
         // opens it while held): the mouse's up / down sets the meter (up = more) and nothing else
         // gets the mouse meanwhile. The meter shows on screen while it is open.
@@ -2667,7 +2672,7 @@ mod game {
                     }
                 }
                 crate::menu::set_pointer(true, k.menu_ptr.0, k.menu_ptr.1);
-                crate::confine::WANT_OUT.store(k.cfg.mouse.menu_cursor, Ordering::Relaxed);
+                want_out = k.cfg.mouse.menu_cursor;
                 if !k.menu_on {
                     k.menu_on = true;
                     k.log.line("MENU hover on: the item under the mouse gets the focus");
@@ -2718,9 +2723,7 @@ mod game {
                 hooks::set_right_stick(None);
             }
         }
-        if !menu_here {
-            crate::confine::WANT_OUT.store(false, Ordering::Relaxed);
-        }
+        crate::confine::sync_state(focus, play_cursor, want_out, now);
         match rstick.get() {
             Some(rs) => {
                 hooks::set_right_stick(Some(rs));

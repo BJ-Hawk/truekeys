@@ -219,16 +219,24 @@ pub fn in_front(hwnd: Hwnd) -> bool {
     }
 }
 
-/// The mouse cursor in `hwnd`'s client area as a share of its size (0..1 each way, clamped), and
-/// whether the cursor is showing; None when user32 can't tell.
-pub fn cursor_in_client(hwnd: Hwnd) -> Option<(f32, f32, bool)> {
-    let (p, r) = (cursor_pos()?, client_on_screen(hwnd)?);
+/// Whether Windows currently considers the cursor visible (`CURSOR_SHOWING`).
+pub fn cursor_showing() -> bool {
     let info = GET_CURSOR_INFO.get();
+    if info == 0 {
+        return false;
+    }
     // CURSORINFO: cbSize, flags (1 = showing), hCursor, ptScreenPos.
     let mut ci = [0u32; 6];
     ci[0] = 24;
     // SAFETY: GetCursorInfo's documented signature, into our own structure.
-    let showing = info != 0 && unsafe { core::mem::transmute::<usize, extern "system" fn(*mut u32) -> i32>(info)(ci.as_mut_ptr()) } != 0 && ci[1] & 1 != 0;
+    unsafe { core::mem::transmute::<usize, extern "system" fn(*mut u32) -> i32>(info)(ci.as_mut_ptr()) != 0 && ci[1] & 1 != 0 }
+}
+
+/// The mouse cursor in `hwnd`'s client area as a share of its size (0..1 each way, clamped), and
+/// whether the cursor is showing; None when user32 can't tell.
+pub fn cursor_in_client(hwnd: Hwnd) -> Option<(f32, f32, bool)> {
+    let (p, r) = (cursor_pos()?, client_on_screen(hwnd)?);
+    let showing = cursor_showing();
     let share = |i: usize| ((p[i] - r[i]) as f32 / (r[i + 2] - r[i]) as f32).clamp(0.0, 1.0);
     Some((share(0), share(1), showing))
 }
@@ -237,6 +245,8 @@ pub const WM_SETCURSOR: u32 = 0x0020;
 
 /// How many `ShowCursor(TRUE)` it took to show the cursor for a menu (hosts hide it).
 static CURSOR_SHOWS: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
+/// How many `ShowCursor(FALSE)` it took to hide the cursor in play (hosts that don't hide it, e.g. VODKA with Enabled=0).
+static CURSOR_HIDES: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 
 /// The rectangle the cursor can move in (the whole desktop when nothing clips it).
 pub fn clip_now() -> Option<[i32; 4]> {
@@ -328,6 +338,40 @@ pub fn cursor_none() {
     if set != 0 {
         // SAFETY: SetCursor(NULL).
         unsafe { core::mem::transmute::<usize, extern "system" fn(usize) -> usize>(set)(0) };
+    }
+}
+
+/// Hides the cursor on the window's thread via `ShowCursor(FALSE)` (when currently visible) and
+/// `SetCursor(NULL)`, recording how many decrements were applied so [`cursor_unhide`] restores the
+/// exact display count.
+pub fn cursor_hide() {
+    cursor_none();
+    let show = SHOW_CURSOR.get();
+    if show == 0 || !cursor_showing() {
+        return;
+    }
+    // SAFETY: ShowCursor's documented signature.
+    let show = unsafe { core::mem::transmute::<usize, extern "system" fn(i32) -> i32>(show) };
+    let mut n = 0;
+    while n < 64 {
+        n += 1;
+        if show(0) < 0 {
+            break;
+        }
+    }
+    CURSOR_HIDES.fetch_add(n, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Restores the thread's cursor display count after [`cursor_hide`].
+pub fn cursor_unhide() {
+    let hides = CURSOR_HIDES.swap(0, core::sync::atomic::Ordering::Relaxed);
+    let show = SHOW_CURSOR.get();
+    if show != 0 && hides > 0 {
+        // SAFETY: ShowCursor's documented signature.
+        let show = unsafe { core::mem::transmute::<usize, extern "system" fn(i32) -> i32>(show) };
+        for _ in 0..hides {
+            show(1);
+        }
     }
 }
 
