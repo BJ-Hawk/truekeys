@@ -400,6 +400,9 @@ mod game {
         /// Settings `<` / `>` and slider steps still to press (menu.rs), and when the next may go.
         shop_hints: (bool, bool),
         shop_scan_at: u64,
+        /// In a car shop with the engine rev prompt up: the key that revs (the [menu] alias of
+        /// GAME_MENU_EXTRA_OPTION, Tab in the stock file), so W stays free to move the selection.
+        shop_throttle_key: Option<u16>,
         lr_queue: i32,
         lr_next: u64,
         /// Keys whose `toggle:` targets are on (the key, those targets), until pressed again or
@@ -2129,16 +2132,23 @@ mod game {
                 held.retain(|&c| c != code);
             }
         }
-        let shop_ready = focus.is_some() && state == "foot" && !minigame && !phone_here;
+        let shop_ready = focus.is_some() && matches!(state, "foot" | "car") && !minigame && !phone_here;
         let prev_tab = k.shop_prev_key;
         let q_pressed = held.contains(&prev_tab) && !k.down.get(&prev_tab).copied().unwrap_or(false);
         let shop_accept_active = || !action_active(base, 0x29E) // FEED_MESSAGE_ACCEPT is a separate dialog.
             && (action_active(base, 0x1A9) || action_active(base, 0x18C)); // GAME_MENU_ACCEPT / FRONTEND_ACCEPT
         if !shop_ready {
             k.shop_hints = (false, false);
+            k.shop_throttle_key = None;
             k.shop_scan_at = 0;
         } else if q_pressed || now >= k.shop_scan_at {
-            k.shop_hints = if crate::menu::shop_open(base) {
+            let open = crate::menu::shop_open(base);
+            k.shop_throttle_key = if open && state == "car" && (action_active(base, 0x0A5) || action_active(base, 0x125)) {
+                k.cfg.menu_extra_alias() // VEH_ACCELERATE / VEH_CAR_ACCELERATE asked for
+            } else {
+                None
+            };
+            k.shop_hints = if open {
                 (
                     action_active(base, 0x1B1) || action_active(base, 0x1C5), // GAME_MENU_TAB_LEFT[_ALT]
                     shop_accept_active(),
@@ -2149,12 +2159,18 @@ mod game {
             k.shop_scan_at = now + 80;
         }
         let (shop_tabs, shop_accept) = k.shop_hints;
-        runtime::set_shop_hints(shop_tabs, shop_accept);
+        let rev_key = k.shop_throttle_key.filter(|_| state == "car" && (shop_tabs || shop_accept));
+        runtime::set_shop_hints(shop_tabs, shop_accept, rev_key);
+        // Consume the rev key here so a rev does not also open the wheel or press its menu target.
+        let rev = rev_key.is_some_and(|key| held.contains(&key));
+        if let Some(key) = rev_key {
+            held.retain(|&code| code != key);
+        }
         if shop_tabs {
             // In this shop context Q reaches the old Tab binding.
             held.retain(|&code| code != 0x09);
         }
-        let picker_ready = world && shop_ready && !shop_accept
+        let picker_ready = world && state == "foot" && shop_ready && !shop_accept
             && !held.contains(&0xA2); // Left Ctrl cancels by default.
         if !picker_ready {
             k.picker_open = false;
@@ -2236,14 +2252,17 @@ mod game {
             }
         }
         let aim = k.cfg.aim_key.is_some_and(|a| held.contains(&a)) && !phone_here;
-        let mut chain = k.cfg.chain(state, aim);
+        // A car shop uses the same navigation as on foot, including the stick axes on WASD.
+        let car_shop = state == "car" && (shop_tabs || shop_accept);
+        let binding_state = if car_shop { "foot" } else { state };
+        let mut chain = k.cfg.chain(binding_state, aim);
         // A key holding the weapon wheel (Tab = pad:LB): the [wheel] section first, no aim layer.
         let wheel_key = held.iter().any(|&c| {
             k.cfg.lookup(&chain, c).is_some_and(Config::holds_wheel)
                 || k.cfg.keybind.iter().any(|(n, kc)| *kc == c && n == "OPEN_WHEEL_MENU")
         });
         if wheel_key {
-            chain = k.cfg.with_wheel(k.cfg.chain(state, false));
+            chain = k.cfg.with_wheel(k.cfg.chain(binding_state, false));
             k.wheel_key_ms = now;
         }
         runtime::set_wheel_open(wheel_key);
@@ -2321,6 +2340,10 @@ mod game {
 
         // Add up what the held keys drive.
         let mut values: BTreeMap<usize, f32> = BTreeMap::new();
+        if rev {
+            values.insert(0x0A5, k.throttle); // VEH_ACCELERATE
+            values.insert(0x125, k.throttle); // VEH_CAR_ACCELERATE
+        }
         let mut buttons = 0u32;
         let (mut lt, mut rt) = (0.0f32, 0.0f32);
         let mut stick: Option<(f32, f32)> = None;
@@ -3703,6 +3726,7 @@ mod game {
                 key_taps: Vec::new(),
                 shop_hints: (false, false),
                 shop_scan_at: 0,
+                shop_throttle_key: None,
                 lr_queue: 0,
                 lr_next: 0,
                 toggled: Vec::new(),
@@ -3858,10 +3882,16 @@ mod game {
         use super::*;
         use core::sync::atomic::{AtomicBool, AtomicU64};
 
-        static SHOP_HINTS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+        static SHOP_HINTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-        pub(crate) fn set_shop_hints(tabs: bool, accept: bool) {
-            SHOP_HINTS.store(u8::from(tabs) | (u8::from(accept) << 1), Ordering::Relaxed);
+        pub(crate) fn set_shop_hints(tabs: bool, accept: bool, throttle: Option<u16>) {
+            SHOP_HINTS.store(u32::from(tabs) | (u32::from(accept) << 1) | (u32::from(throttle.unwrap_or(0)) << 2), Ordering::Relaxed);
+        }
+
+        /// The car shop's rev key while its rev prompt is up.
+        pub fn shop_throttle_key() -> Option<u16> {
+            let key = (SHOP_HINTS.load(Ordering::Relaxed) >> 2) as u16;
+            (key != 0).then_some(key)
         }
 
         pub fn shop_hints() -> (bool, bool) {

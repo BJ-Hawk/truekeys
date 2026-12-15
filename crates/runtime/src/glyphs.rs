@@ -588,6 +588,11 @@ fn keycap_for(st: &mut State, action: &str, token: &str) -> Option<u32> {
         return st.keycaps.iter().position(|&c| c == key).map(|i| icons::KEYCAP_BASE + i as u32);
     }
 
+    if matches!(action, "VEH_ACCELERATE" | "VEH_CAR_ACCELERATE") {
+        if let Some(key) = truekeys_controls::runtime::shop_throttle_key() {
+            return st.keycaps.iter().position(|&vk| vk == key).map(|i| icons::KEYCAP_BASE + i as u32);
+        }
+    }
     let state = st.state;
     // A `layer:` section that is on (the radio menu's [radio]) decides first; a wheel notch there
     // shows the scroll wheel picture. Not cached: layers come and go.
@@ -990,7 +995,16 @@ unsafe fn swap_slot(base: usize, from: usize, to: usize) -> bool {
 fn refresh_confirmation_hint(widget: usize, token: &str, fingerprint: u64, now: u64) -> bool {
     let name = token.trim_start_matches('~');
     let name = &name[..name.find(['~', '|', ',']).unwrap_or(name.len())];
-    let glyphs = if name == LEFT_RIGHT_GROUP {
+    let shop_tab = matches!(name, "INPUT_GAME_MENU_TAB_LEFT" | "INPUTHC_0xcbd5b26e"
+        | "INPUT_GAME_MENU_TAB_RIGHT" | "INPUTHC_0x110ad1d2"
+        | "INPUT_GAME_MENU_TAB_LEFT_ALT" | "INPUTHC_0x56b16645"
+        | "INPUT_GAME_MENU_TAB_RIGHT_ALT" | "INPUTHC_0xe4530f9e");
+    let glyphs = if shop_tab {
+        truekeys_controls::runtime::shop_hints().0.then_some(0)
+    } else if matches!(name, "INPUT_VEH_ACCELERATE" | "INPUTHC_0x5b9fd4e2"
+        | "INPUT_VEH_CAR_ACCELERATE" | "INPUTHC_0xb9f544b0") {
+        truekeys_controls::runtime::shop_throttle_key().map(u32::from)
+    } else if name == LEFT_RIGHT_GROUP {
         atm_amount_icons().map(|[left, right]| left | (right << 16))
     } else {
         None
@@ -1038,6 +1052,8 @@ unsafe extern "system" fn hint_pre_update(w: usize, b: usize) -> u64 {
     let last = CONFIRM_HINTS_LAST_ACTIVE.load(Ordering::Relaxed);
     let atm = truekeys_controls::runtime::atm_hints();
     let check_confirm = atm != [false; 2]
+        || truekeys_controls::runtime::shop_hints().0
+        || truekeys_controls::runtime::shop_throttle_key().is_some()
         || (last != 0 && now.saturating_sub(last) < 1_000);
     if flags & 0x600 != 0 || (!check_confirm && (count != 0 || flags & 2 != 0)) {
         return r;

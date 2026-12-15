@@ -897,6 +897,15 @@ impl Config {
         self.index(name).is_some()
     }
 
+    /// The menu alias for its native extra option (Tab -> Y in the default bindings).
+    pub fn menu_extra_alias(&self) -> Option<u16> {
+        let (_, native) = self.keybind.iter().find(|(action, _)| action == "GAME_MENU_EXTRA_OPTION")?;
+        self.sections[self.index("menu")?].binds.iter().find_map(|(key, targets)| {
+            (targets.len() == 1 && !targets[0].tap && !targets[0].toggle
+                && matches!(targets[0].what, What::Key(target) if target == *native)).then_some(*key)
+        })
+    }
+
     /// Whether the section `name` binds `key` itself.
     pub fn binds_in(&self, name: &str, key: u16) -> bool {
         self.index(name).is_some_and(|i| self.sections[i].binds.iter().any(|(c, _)| *c == key))
@@ -1521,6 +1530,15 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
         assert!(foot_e.iter().any(|t| t.short && t.what == What::Key(key_code("F21").unwrap())));
         assert!(foot_e.iter().any(|t| t.hold && t.what == What::Key(key_code("F22").unwrap())));
         assert!(!foot_e.iter().any(|t| t.hold && t.what == What::Key(key_code("F21").unwrap())));
+    }
+
+    #[test]
+    fn extra_option_uses_the_configured_menu_alias() {
+        let default = include_str!("../../../config/truekeys.ini");
+        assert_eq!(Config::parse(default).0.menu_extra_alias(), Some(0x09));
+        let custom = default.replace("Tab = key:Y", "G = key:Y");
+        assert_eq!(Config::parse(&custom).0.menu_extra_alias(), Some(0x47));
+        assert_eq!(Config::parse(&custom.replace("G = key:Y", "G =")).0.menu_extra_alias(), None);
     }
 
     #[test]
