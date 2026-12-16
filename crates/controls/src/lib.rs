@@ -31,6 +31,7 @@ mod meter;
 #[cfg_attr(test, allow(dead_code))]
 mod meditation;
 mod meter_font;
+mod runfiles;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod toast;
 mod ui;
@@ -125,35 +126,66 @@ mod game {
     const INI: &str = "truekeys.ini";
     static DEFAULT_INI: &str = include_str!("../../../config/truekeys.ini");
 
+    /// The run log, `truekeys-run<N>.log`. Written only with `log = on` in truekeys.ini: until the
+    /// file has been read, lines wait in memory; `log = off` (the default) drops them and writes
+    /// nothing. With it on, each run makes a new file and only the newest [`RUN_LOGS_KEPT`] stay.
     struct Log {
         file: Option<File>,
         buf: String,
         t0: u64,
+        mode: LogMode,
     }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum LogMode {
+        /// truekeys.ini not read yet: lines are kept (up to [`LOG_WAIT_MAX`] bytes).
+        Waiting,
+        On,
+        Off,
+    }
+
+    use crate::runfiles::{next_run_log, status_text, LOG_WAIT_MAX};
 
     impl Log {
         fn open() -> Log {
-            let dir = sys::exe_dir();
-            let mut run = 1;
-            while run < 9999
-                && sys::file_attributes(&WidePath::join(&[&dir], &alloc::format!("truekeys-run{run}.log"))).is_some()
-            {
-                run += 1;
+            Log { file: None, buf: String::new(), t0: sys::now_ms(), mode: LogMode::Waiting }
+        }
+        /// `log = on` / `off` from truekeys.ini (read again on every change, so it can be switched
+        /// while the game runs).
+        fn set_enabled(&mut self, on: bool) {
+            match (on, self.mode) {
+                (true, LogMode::On) | (false, LogMode::Off) => {}
+                (true, _) => {
+                    let dir = sys::exe_dir();
+                    let (run, old) = next_run_log(&sys::file_names(&dir, "truekeys-run*.log"));
+                    for n in old {
+                        sys::delete_file(&WidePath::join(&[&dir], &alloc::format!("truekeys-run{n}.log")));
+                    }
+                    self.file = File::create(&WidePath::join(&[&dir], &alloc::format!("truekeys-run{run}.log")));
+                    self.mode = LogMode::On;
+                }
+                (false, _) => {
+                    self.file = None;
+                    self.buf.clear();
+                    self.mode = LogMode::Off;
+                }
             }
-            let file = File::create(&WidePath::join(&[&dir], &alloc::format!("truekeys-run{run}.log")));
-            Log { file, buf: String::new(), t0: sys::now_ms() }
         }
         fn line(&mut self, s: &str) {
+            if self.mode == LogMode::Off || (self.mode == LogMode::Waiting && self.buf.len() > LOG_WAIT_MAX) {
+                return;
+            }
             let t = sys::now_ms().saturating_sub(self.t0);
             let _ = write!(self.buf, "{:>8}.{:03} {}\n", t / 1000, t % 1000, s);
         }
         fn flush(&mut self) {
-            if self.buf.is_empty() {
+            if self.buf.is_empty() || self.mode == LogMode::Waiting {
                 return;
             }
+            // No FlushFileBuffers: the system keeps written data even if the game crashes, and
+            // forcing it to disk every frame is what made logging cost frame time.
             if let Some(f) = self.file.as_mut() {
                 f.write(self.buf.as_bytes());
-                f.flush();
             }
             self.buf.clear();
         }
@@ -480,6 +512,10 @@ mod game {
         hashes: Vec<u32>,
         cfg: Config,
         cfg_stamp: Option<(u64, u64)>,
+        /// truekeys-status.txt: its text, how many times the file was read, when it is next written.
+        status: String,
+        status_loads: u32,
+        status_at: u64,
         cfg_check_at: u64,
         keys: Vec<u16>,
         map_pan_keys: [Option<u16>; 4],
@@ -788,7 +824,13 @@ mod game {
         WidePath::join(&[&sys::exe_dir()], INI)
     }
 
+    use crate::runfiles::{STATUS_EVERY_MS, STATUS_FILE};
+
     impl Controls {
+        fn write_status(&mut self) {
+            sys::write_file_atomic(&WidePath::join(&[&sys::exe_dir()], STATUS_FILE), self.status.as_bytes());
+        }
+
         fn action_id(&self, name: &str) -> Option<usize> {
             // `ID_<hex>`: an action by its index (the ones with no known name, #xxx in the dump).
             if let Some(hex) = name.strip_prefix("ID_") {
@@ -819,6 +861,7 @@ mod game {
                 }
             };
             let (mut cfg, notes) = Config::parse(&text);
+            self.log.set_enabled(cfg.log || cfg.log_reads);
             for n in &notes {
                 let l = alloc::format!("CONFIG {INI} {n}");
                 self.log.line(&l);
@@ -850,6 +893,9 @@ mod game {
                 cfg.summary()
             );
             self.log.line(&l);
+            self.status_loads += 1;
+            self.status = status_text(self.status_loads, &notes);
+            self.write_status();
             self.keys = cfg.keys();
             self.tap_hold.clear();
             self.map_pan_keys = cfg.map_pan_keys();
@@ -1187,6 +1233,10 @@ mod game {
         if now >= k.cfg_check_at {
             k.cfg_check_at = now + 1000;
             k.load_config(false);
+        }
+        if now >= k.status_at {
+            k.status_at = now + STATUS_EVERY_MS;
+            k.write_status();
         }
         k.zoom = if fov > 1.0 { (fov / 50.0).clamp(0.05, 1.0) } else { 1.0 };
 
@@ -3576,6 +3626,8 @@ mod game {
             log.line(&l);
             if hashes[0x33] != host::hash::joaat("INPUT_ATTACK") {
                 log.line("WARNING: action table does not match the supported build (INPUT_ATTACK not at 0x33); not starting");
+                // Nothing else will say why: this one is written whatever truekeys.ini says.
+                log.set_enabled(true);
                 log.flush();
                 return false;
             }
@@ -3690,6 +3742,9 @@ mod game {
                 hashes,
                 cfg: Config::default(),
                 cfg_stamp: None,
+                status: String::new(),
+                status_loads: 0,
+                status_at: 0,
                 cfg_check_at: 0,
                 keys: Vec::new(),
                 map_pan_keys: [None; 4],

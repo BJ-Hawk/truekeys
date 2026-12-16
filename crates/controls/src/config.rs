@@ -205,6 +205,9 @@ pub struct Config {
     /// as truekeys.ini says. `keep`: the host's pad counts too. `auto`: as `ignore` until a
     /// controller is used, which then has the game until a key or the mouse is.
     pub host_pad: HostPad,
+    /// `log = on`: truekeys writes a run log (`truekeys-run<N>.log`, the newest 10 kept). Off by
+    /// default: writing it costs a little every frame something happens, and old runs add up.
+    pub log: bool,
     /// `log_reads = on`: the run log says which actions the game starts / stops reading (finding
     /// what a new screen or minigame listens to).
     pub log_reads: bool,
@@ -260,7 +263,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, hold_ms: 220, wheel_ms: 120, wheel_gap_ms: 130, host_pad: HostPad::Auto, log_reads: false, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
+        Config { sections: Vec::new(), aim_key: None, tap_ms: 120, hold_ms: 220, wheel_ms: 120, wheel_gap_ms: 130, host_pad: HostPad::Auto, log: false, log_reads: false, pressure_key: Some(0xA4), pressure_counts: 500.0, pressure_note: true, vodka: false, pressure_actions: Vec::new(), map_pan_speed: 600.0, map_cursor_speed: 1.0, map_click_slop: 30, write_watch: false, map_drag_invert: false, map_wheel_invert: false, write_actions: Vec::new(), snap_action: None, caller_action: None, watch_action: None, scan_action: None, rebind: Vec::new(), memscan_action: None, rebind_copy: Vec::new(), native_actions: Vec::new(), keybind: Vec::new(), kinds: Vec::new(), mouse: Mouse::default() }
     }
 }
 
@@ -692,12 +695,13 @@ impl Config {
                 };
                 if key == "map_drag_invert" { self.map_drag_invert = on } else { self.map_wheel_invert = on }
             }
-            "log_reads" => {
-                self.log_reads = match value.to_ascii_lowercase().as_str() {
+            "log" | "log_reads" => {
+                let on = match value.to_ascii_lowercase().as_str() {
                     "on" | "true" | "1" => true,
                     "off" | "false" | "0" => false,
-                    _ => return Err(alloc::format!("log_reads: expected on or off, not {value}")),
-                }
+                    _ => return Err(alloc::format!("{key}: expected on or off, not {value}")),
+                };
+                if key == "log" { self.log = on } else { self.log_reads = on }
             }
             "host_pad" => {
                 self.host_pad = match value.to_ascii_lowercase().as_str() {
