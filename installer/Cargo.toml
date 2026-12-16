@@ -1,6 +1,6 @@
 [package]
-name = "truekeys-installer"
-description = "Installs truekeys into a game folder: a small window, one button."
+name = "truekeys"
+description = "truekeys: installs the plug-in into a game folder and edits its key bindings."
 version = "0.5.2"
 edition = "2021"
 license = "GPL-3.0-only"
@@ -11,11 +11,14 @@ publish = false
 [workspace]
 
 [[bin]]
-name = "truekeys-installer"
+name = "truekeys"
 path = "src/main.rs"
 
 [dependencies]
 rfd = "0.15.3"
+# Profile hotkeys that work while the game has focus (RegisterHotKey on Windows, an X11 key grab
+# on Linux, which reaches games under Wine / XWayland).
+global-hotkey = "0.11"
 
 # Windows: the UI uses the system's own fonts (src/fonts.rs) rather than carrying egui's; the font
 # data held strings generic YARA rules match. SHA-256 comes from the system (src/hash.rs). The

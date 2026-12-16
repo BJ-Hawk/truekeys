@@ -17,17 +17,17 @@ Native keyboard & mouse controls for one console build of a game that PC hosts c
 
 1. Download from [Releases](https://github.com/FiveNine/truekeys/releases):
    - **Windows:** `truekeys-<version>-windows.zip`. **Extract all of it** to a folder (right-click →
-     *Extract All…*): the installer needs `truekeys.dll` next to it, and running it from inside the
+     *Extract All…*): `truekeys.exe` needs `truekeys.dll` next to it, and running it from inside the
      zip doesn't bring that along.
-   - **Linux:** `truekeys-installer` (one file; make it executable first: right-click → Properties →
-     *Allow executing*, or `chmod +x truekeys-installer`).
-2. Run the installer, press **Browse…** and pick the game folder (the one with the game's `.exe`). It checks
-   that the game is the [supported build](#supported-build).
+   - **Linux:** `truekeys` (one file; make it executable first: right-click → Properties →
+     *Allow executing*, or `chmod +x truekeys`).
+2. Run `truekeys`. On the **Install** tab press **Browse…** and pick the game folder (the one with the
+   game's `.exe`). It checks that the game is the [supported build](#supported-build).
 3. Press **Install**.
 4. Start the game with your host the way you always do. truekeys is on for the whole session; to play
    without it, uninstall it (or start the game without it).
 
-To update, run a newer installer and press **Update**: your `truekeys.ini` gets the new default
+To update, run a newer `truekeys` and press **Update**: your `truekeys.ini` gets the new default
 bindings and keeps every line you changed, added or removed (the old file stays as
 `truekeys.ini.before-<n>`). **Uninstall** puts the game's files back as they were and removes
 every file truekeys made: the icon library, `truekeys.ini` and its backups, and the logs. Copy
@@ -42,7 +42,23 @@ What it does in the game folder:
 - `input_icons_truekeys.gfx`: the keycap icons for button prompts.
 - `truekeys.ini`: your bindings (new, or upgraded as above).
 
-Without a window: `truekeys-installer --install <game folder>` (also `--uninstall`, `--status`).
+Without a window: `truekeys --install <game folder>` (also `--uninstall`, `--status`).
+
+### Changing your keys
+
+The **Bindings** tab of the same app edits `truekeys.ini` for you. Pick a player state on the left
+(on foot, a vehicle, the menus); each key on the keyboard and mouse shows what it does there. Click
+a key to see all of it in the panel below, press **Change key** and then the new key, or drag one
+key onto another to swap them. **Save** writes the file (it backs up the old one first). While the
+game runs, saved changes go live within a second; changes to `[native]` keys wait until the game
+has closed and are written then, since changing those mid-game can crash it.
+
+The **Settings** tab keeps profiles (sets of bindings to switch between with a click or a global
+hotkey such as `Alt+F2`, also while you play), backups, mouse and timing options, presets, and the
+switch for the run log. The app keeps its own files in `%APPDATA%\truekeys` (Windows) or
+`~/.config/truekeys` (Linux); a file named `portable.txt` beside the program keeps them in a
+`truekeys-data` folder beside it instead. On Linux, the global hotkeys need X11 or XWayland (games
+under Wine use XWayland).
 
 ### PengVIn
 
@@ -178,8 +194,11 @@ these copies on Uninstall.
   format: besides plain actions a key can carry `tap:` / `tap(from-to):` (timed taps), `toggle:`
   (on until pressed again), `key:` (acts as another key), `layer:` (a section in front while it is
   held or toggled), `level:` (steps the trigger pressure) and `weapon:` (weapon slots).
-- **Logs** next to the game: `truekeys.log` (start-up, icon library, prompt keycaps) and
-  `truekeys-run<N>.log` (bindings read, states, key presses).
+- **Logs** next to the game: `truekeys.log` (start-up, icon library, prompt keycaps, one file
+  replaced each run) and, with `log = on` in `[options]` (off by default; the app's Settings tab has
+  the switch), `truekeys-run<N>.log` (bindings read, states, key presses; the newest 10 are kept).
+  `truekeys-status.txt` is always there: one small file saying whether truekeys read
+  `truekeys.ini` with problems, replaced each time (the app checks it after a save).
 - **Controller** (`host_pad = auto`, the default): press a button on a controller, or push a
   trigger or stick far, and the controller has the game: its buttons do what they do without
   truekeys, the camera behaves as the game has it, and new prompts show its buttons (a PlayStation
@@ -500,13 +519,19 @@ as `truekeys.ini.before-<n>`.
 
 ## How it works
 
-- **Installer** (`installer/`, egui): finds the game exe by SHA-256, keeps the game's FidelityFX
+- **App** (`installer/`, egui; `truekeys.exe` / `truekeys`). Install tab: finds the game exe by SHA-256, keeps the game's FidelityFX
   loader under another name and puts the runtime in its place (built with `--features standin`: a
   DLL whose entry starts truekeys and whose five exports jump to the original's), writes the icon
   library, writes or upgrades `truekeys.ini`. On Windows it reads the runtime from `truekeys.dll`
   beside itself (checked by SHA-256), hashes with the system's SHA-256 (CNG) and draws its window
   with the system's fonts, so it carries no other program, hash code or font data of its own; the
-  Linux installer is one file with everything inside.
+  Linux app is one file with everything inside. Bindings tab (`installer/src/editor/`, the editor
+  logic, and `installer/src/ui/`): keeps `truekeys.ini` as its lines, so edits change only the lines
+  they touch and comments, order and line endings stay; shows what each key does per player state
+  (sections, their parents and `[native]`); checks the file the way the runtime's parser does.
+  Saving (`installer/src/app/engine.rs`) backs up, writes atomically, holds `[native]` changes back
+  while the game runs and reads `truekeys-status.txt` to see the file taken, putting the old one
+  back if truekeys reports problem lines.
 - **Stand-in start-up** (`crates/runtime/src/standin.rs`): the host maps the game's DLLs and calls
   their entry before the game's own; truekeys' entry checks the image is the supported build
   (header time stamp and size) and starts the plug-in there, before any game code runs.
@@ -540,7 +565,7 @@ crates/host       Windows plumbing (no_std)
 crates/controls   the controls
 crates/runtime    the runtime (keycaps, start-up); with --features standin, the DLL the installer puts in
                   (--features pengvin: the one for PengVIn)
-installer/        the installer (Windows and Linux)
+installer/        the app: installer and bindings editor (Windows and Linux)
 patcher/          the older patcher, ini_upgrade.py (brings an old truekeys.ini up to date)
 tools/            build_icon_library.py, previous_defaults.py (config/previous from git), package_release.py
 assets/keycaps    keycap and stick pictures (glyphs.bin = keycap order)

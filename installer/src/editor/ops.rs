@@ -1,0 +1,598 @@
+//! Edits on a truekeys.ini document. Each takes a document and returns a new one plus readable
+//! notes about what it did or couldn't do; lines an edit doesn't touch stay exactly as they were.
+//!
+//! Ported from ClearW0lf's truekeys editor (GPL-3.0-or-later, used here under GPL-3.0).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::doc::{format_bind, Doc};
+use super::keys::{canon_key, key_eq, key_label};
+use super::labels::{class_of_word, control_by_id};
+use super::model::{action_of, primary, state, state_view, Control, Model, Src, State};
+
+/// The edited document and notes for the person.
+pub type OpResult = Result<(Doc, Vec<String>), String>;
+
+fn st(state_id: &str) -> Result<&'static State, String> {
+    state(state_id).ok_or_else(|| format!("no state {state_id}"))
+}
+
+/// An action word's bare name (for matching), upper case.
+fn norm(w: &str) -> Option<String> {
+    action_of(w)
+}
+
+// ---------- positions ----------
+
+/// Where a new line goes at the end of a section: right after its last binding (or its header);
+/// the section's last appearance if it comes more than once.
+pub fn end_of_section(doc: &Doc, name: &str) -> Option<usize> {
+    let s = doc.sections().into_iter().rfind(|s| s.name == name)?;
+    let mut last = s.header;
+    for i in s.start..s.end {
+        if doc.bind_at(i).is_some() {
+            last = i;
+        }
+    }
+    Some(last + 1)
+}
+
+// ---------- plain section / option edits ----------
+
+/// Sets `Key = value` in a section: edits the last line for that key, or adds one at the end.
+pub fn set_bind(doc: &Doc, section: &str, key: &str, value: &str) -> OpResult {
+    let k = canon_key(key).unwrap_or_else(|| key.to_string());
+    let m = Model::build(doc);
+    let mut d = doc.clone();
+    if let Some(b) = m.section(section).and_then(|s| s.binds.iter().rev().find(|b| key_eq(&b.key, &k))) {
+        d.edit_bind(b.idx, None, Some(value))?;
+        return Ok((d, Vec::new()));
+    }
+    let at = end_of_section(doc, section).ok_or_else(|| format!("no [{section}] section in this file"))?;
+    d.insert_lines(at, &[format_bind(&k, value)]);
+    Ok((d, Vec::new()))
+}
+
+/// Removes every `Key = ...` line of a section.
+pub fn remove_bind(doc: &Doc, section: &str, key: &str) -> OpResult {
+    let m = Model::build(doc);
+    let idxs: Vec<usize> = m.section(section).map(|s| s.binds.iter().filter(|b| key_eq(&b.key, key)).map(|b| b.idx).collect()).unwrap_or_default();
+    let mut d = doc.clone();
+    d.remove_lines(&idxs);
+    Ok((d, Vec::new()))
+}
+
+/// Unbinds a key in a section: the line goes, or becomes `Key =` when a parent section would
+/// otherwise answer.
+pub fn unbind(doc: &Doc, section: &str, key: &str) -> OpResult {
+    let k = canon_key(key).unwrap_or_else(|| key.to_string());
+    let m = Model::build(doc);
+    let own = m.section(section).is_some_and(|s| s.binds.iter().any(|b| b.key == k));
+    match (own, m.parent_binds(section, &k)) {
+        (_, true) => set_bind(doc, section, &k, ""),
+        (true, false) => remove_bind(doc, section, &k),
+        (false, false) => Ok((doc.clone(), Vec::new())),
+    }
+}
+
+/// An [options] or [mouse] value: edits the line, or adds one at the end of the section.
+pub fn set_option(doc: &Doc, section: &str, key: &str, value: &str) -> OpResult {
+    let m = Model::build(doc);
+    let cur = if section == "mouse" { m.mouse.get(key) } else { m.options.get(key) };
+    let mut d = doc.clone();
+    if let Some(o) = cur {
+        d.edit_bind(o.idx, None, Some(value))?;
+        return Ok((d, Vec::new()));
+    }
+    let at = end_of_section(doc, section).ok_or_else(|| format!("no [{section}] section in this file"))?;
+    d.insert_lines(at, &[format_bind(key, value)]);
+    Ok((d, vec![format!("added {key} to [{section}]")]))
+}
+
+pub fn get_option(model: &Model, section: &str, key: &str) -> Option<String> {
+    let map = if section == "mouse" { &model.mouse } else { &model.options };
+    map.get(key).map(|o| o.value.clone())
+}
+
+// ---------- native words ----------
+
+/// Moves the given actions from one key's [native] lines to another key. A line that loses all its
+/// words just changes key (its comment and place stay); otherwise the words leave it and a new line
+/// for the new key follows it. If nothing is left on the old key, `key:OLD` aliases follow.
+/// Returns the document, notes and how many words moved.
+pub fn move_native_words(doc: &Doc, from: &str, to: &str, words: &[String]) -> Result<(Doc, Vec<String>, usize), String> {
+    let set: BTreeSet<String> = words.iter().map(|w| w.to_ascii_uppercase()).collect();
+    let has = |w: &String| norm(w).is_some_and(|n| set.contains(&n));
+    let m = Model::build(doc);
+    let mut lines: Vec<_> = m.native.iter().filter(|n| key_eq(&n.key, from) && n.words.iter().any(has)).collect();
+    lines.sort_by_key(|n| std::cmp::Reverse(n.idx));
+    let mut d = doc.clone();
+    let mut moved = 0;
+    let mut notes = Vec::new();
+    for n in lines {
+        let take: Vec<&String> = n.words.iter().filter(|w| has(w)).collect();
+        let keep: Vec<&String> = n.words.iter().filter(|w| !has(w)).collect();
+        moved += take.len();
+        if keep.is_empty() {
+            d.edit_bind(n.idx, Some(to), None)?;
+        } else {
+            d.edit_bind(n.idx, None, Some(&join(&keep)))?;
+            d.insert_lines(n.idx + 1, &[format_bind(to, &join(&take))]);
+        }
+    }
+    if moved > 0 {
+        let after = Model::build(&d);
+        // generated lines are only the button's other actions: aliases follow its main function
+        if !after.native.iter().any(|n| key_eq(&n.key, from) && !n.generated) {
+            let (d2, count) = retarget_aliases(&d, from, to);
+            d = d2;
+            if count > 0 {
+                notes.push(format!("{count} alias{} of {from} now point at {to}", if count == 1 { "" } else { "es" }));
+            }
+        } else {
+            let aliases = after.sections.iter().flat_map(|s| &s.binds).filter(|b| b.words.iter().any(|w| alias_word_target(w).is_some_and(|k| key_eq(&k, from)))).count();
+            if aliases > 0 {
+                notes.push(format!("{aliases} alias{} still point at {from}, which keeps other actions", if aliases == 1 { "" } else { "es" }));
+            }
+        }
+    }
+    Ok((d, notes, moved))
+}
+
+fn join(words: &[&String]) -> String {
+    words.iter().map(|w| w.as_str()).collect::<Vec<_>>().join(" ")
+}
+
+/// The raw key named by a `key:` word (any prefixes before it).
+fn alias_word_target(w: &str) -> Option<String> {
+    let i = w.to_ascii_lowercase().rfind("key:")?;
+    (i == 0 || w.as_bytes()[i - 1] == b':').then(|| w[i + 4..].to_string())
+}
+
+/// Rewrites `key:OLD` words in every section to `key:NEW`; returns how many lines changed.
+pub fn retarget_aliases(doc: &Doc, old: &str, new: &str) -> (Doc, usize) {
+    let m = Model::build(doc);
+    let mut d = doc.clone();
+    let mut count = 0;
+    for b in m.sections.iter().flat_map(|s| &s.binds) {
+        if !b.words.iter().any(|w| alias_word_target(w).is_some_and(|k| key_eq(&k, old))) {
+            continue;
+        }
+        let words: Vec<String> = b
+            .words
+            .iter()
+            .map(|w| match alias_word_target(w) {
+                Some(k) if key_eq(&k, old) => format!("{}{new}", &w[..w.len() - k.len()]),
+                _ => w.clone(),
+            })
+            .collect();
+        if d.edit_bind(b.idx, None, Some(&words.join(" "))).is_ok() {
+            count += 1;
+        }
+    }
+    (d, count)
+}
+
+/// Removes the given actions from a key's [native] lines (a line left empty goes).
+pub fn clear_native_words(doc: &Doc, key: &str, words: &[String]) -> OpResult {
+    let set: BTreeSet<String> = words.iter().map(|w| w.to_ascii_uppercase()).collect();
+    let m = Model::build(doc);
+    let mut d = doc.clone();
+    let mut gone = Vec::new();
+    let mut lines: Vec<_> = m.native.iter().filter(|n| key_eq(&n.key, key)).collect();
+    lines.sort_by_key(|n| std::cmp::Reverse(n.idx));
+    for n in lines {
+        let keep: Vec<&String> = n.words.iter().filter(|w| !norm(w).is_some_and(|x| set.contains(&x))).collect();
+        if keep.len() == n.words.len() {
+            continue;
+        }
+        if keep.is_empty() {
+            gone.push(n.idx);
+        } else {
+            d.edit_bind(n.idx, None, Some(&join(&keep)))?;
+        }
+    }
+    d.remove_lines(&gone);
+    Ok((d, Vec::new()))
+}
+
+/// Every action a control stands for: a named control's words everywhere, otherwise the words seen.
+pub fn words_of_control(c: &Control) -> Vec<String> {
+    if c.src != Src::Native {
+        return Vec::new();
+    }
+    match c.id.strip_prefix("n:").and_then(control_by_id) {
+        Some(def) => def.words.iter().map(|w| w.to_string()).collect(),
+        None => c.words.iter().filter_map(|w| norm(w)).collect(),
+    }
+}
+
+// ---------- controls ----------
+
+/// Moves a control (everything that belongs to it) from one key to another in a state.
+pub fn move_control(doc: &Doc, state_id: &str, control: &Control, from: &str, to: &str) -> OpResult {
+    let state = st(state_id)?;
+    let Some(target) = canon_key(to) else { return Ok((doc.clone(), vec![format!("\"{to}\" is not a key the game knows")])) };
+    if key_eq(from, &target) {
+        return Ok((doc.clone(), Vec::new()));
+    }
+    if control.src == Src::Native {
+        let (d, notes, _) = move_native_words(doc, from, &target, &words_of_control(control))?;
+        return Ok((d, notes));
+    }
+    move_section_bind(doc, state, control, from, &target)
+}
+
+fn move_section_bind(doc: &Doc, state: &State, control: &Control, from: &str, to: &str) -> OpResult {
+    let own = state.sections[0];
+    let m = Model::build(doc);
+    let sec = m.section(own).ok_or_else(|| format!("this file has no [{own}] section"))?;
+    let mut notes = Vec::new();
+    if control.section.as_deref() == Some(own) {
+        let line = control.lines[0];
+        let clash: Vec<usize> = sec.binds.iter().filter(|b| key_eq(&b.key, to) && b.idx != line).map(|b| b.idx).collect();
+        let mut d = doc.clone();
+        d.edit_bind(line, Some(to), None)?; // renamed in place: spacing and comment stay
+        if !clash.is_empty() {
+            notes.push(format!("{} had its own line in [{own}]: it is replaced", key_label(to)));
+            d.remove_lines(&clash);
+        }
+        if m.parent_binds(own, &canon_key(from).unwrap_or_default()) {
+            notes.push(format!("{} now falls back to the parent section's binding there", key_label(from)));
+        }
+        return Ok((d, notes));
+    }
+    // inherited: the change goes into this state's own section; the parent stays as it is
+    let (d, _) = set_bind(doc, own, from, "")?;
+    let (d, _) = set_bind(&d, own, to, &control.words.join(" "))?;
+    notes.push(format!("written into [{own}] only; [{}] is unchanged", control.section.as_deref().unwrap_or("?")));
+    Ok((d, notes))
+}
+
+/// The control as it is in `doc` now (its lines may have moved since it was read).
+fn current(doc: &Doc, state: &'static State, control: &Control, key: &str) -> Control {
+    let v = state_view(&Model::build(doc), state);
+    v.keys.get(key).and_then(|s| s.controls.iter().find(|c| c.id == control.id)).cloned().unwrap_or_else(|| control.clone())
+}
+
+/// Swaps what two keys do in a state (everything visible there moves across); onto a free key it
+/// is a move.
+pub fn swap_keys(doc: &Doc, state_id: &str, a: &str, b: &str) -> OpResult {
+    let state = st(state_id)?;
+    let (Some(a), Some(b)) = (canon_key(a), canon_key(b)) else { return Ok((doc.clone(), Vec::new())) };
+    if a == b {
+        return Ok((doc.clone(), Vec::new()));
+    }
+    let controls = |d: &Doc, k: &str| -> Vec<Control> {
+        let v = state_view(&Model::build(d), state);
+        v.keys.get(k).map(|s| s.controls.iter().filter(|c| !c.blocked).cloned().collect()).unwrap_or_default()
+    };
+    let (ca, cb) = (controls(doc, &a), controls(doc, &b));
+    // F24: a key truekeys never uses, as a parking place while both move
+    const TMP: &str = "F24";
+    let mut d = doc.clone();
+    let mut notes = Vec::new();
+    for c in &ca {
+        let cur = current(&d, state, c, &a);
+        d = move_control(&d, state_id, &cur, &a, TMP)?.0;
+    }
+    for c in &cb {
+        let cur = current(&d, state, c, &b);
+        let (d2, n) = move_control(&d, state_id, &cur, &b, &a)?;
+        d = d2;
+        notes.extend(n);
+    }
+    for c in &ca {
+        let cur = current(&d, state, c, TMP);
+        let (d2, n) = move_control(&d, state_id, &cur, TMP, &b)?;
+        d = d2;
+        notes.extend(n);
+    }
+    notes.retain(|n| !n.contains("F24"));
+    notes.dedup();
+    Ok((d, notes))
+}
+
+/// Takes a control off a key.
+pub fn clear_control(doc: &Doc, state_id: &str, control: &Control, key: &str) -> OpResult {
+    let state = st(state_id)?;
+    if control.src == Src::Native {
+        return clear_native_words(doc, key, &words_of_control(control));
+    }
+    let k = canon_key(key).unwrap_or_else(|| key.to_string());
+    let m = Model::build(doc);
+    let own = state.sections[0];
+    let parent_has = m.parent_binds(own, &k);
+    if control.section.as_deref() == Some(own) {
+        let mut d = doc.clone();
+        if parent_has {
+            d.edit_bind(control.lines[0], None, Some(""))?;
+            return Ok((d, vec![format!("{} stays unbound here (blocks the parent section's binding)", key_label(&k))]));
+        }
+        d.remove_lines(&[control.lines[0]]);
+        return Ok((d, Vec::new()));
+    }
+    set_bind(doc, own, &k, "")
+}
+
+/// Takes everything a key does in a state off it.
+pub fn clear_key(doc: &Doc, state_id: &str, key: &str) -> OpResult {
+    let state = st(state_id)?;
+    let k = canon_key(key).ok_or_else(|| format!("\"{key}\" is not a key the game knows"))?;
+    let first = state_view(&Model::build(doc), state);
+    let ids: Vec<Control> = first.keys.get(&k).map(|s| s.controls.iter().filter(|c| !c.blocked).cloned().collect()).unwrap_or_default();
+    let mut d = doc.clone();
+    let mut notes = Vec::new();
+    for c in &ids {
+        let cur = current(&d, state, c, &k);
+        let (d2, n) = clear_control(&d, state_id, &cur, &k)?;
+        d = d2;
+        notes.extend(n);
+    }
+    notes.dedup();
+    Ok((d, notes))
+}
+
+/// Moves one action word (an "other action" of a [native] line) to another key.
+pub fn move_word(doc: &Doc, from: &str, to: &str, word: &str) -> OpResult {
+    let to = canon_key(to).ok_or_else(|| format!("\"{to}\" is not a key the game knows"))?;
+    let name = norm(word).ok_or_else(|| format!("{word} is not an action"))?;
+    let (d, notes, _) = move_native_words(doc, from, &to, &[name])?;
+    Ok((d, notes))
+}
+
+/// What the person moving a control onto `to` should hear: the functions `to` already had there.
+pub fn taken_note(doc: &Doc, state_id: &str, to: &str, moved: &Control) -> Option<String> {
+    let v = state_view(&Model::build(doc), state(state_id)?);
+    let taken: Vec<String> = v
+        .keys
+        .get(to)?
+        .controls
+        .iter()
+        .filter(|c| !c.generated && !c.internal_alias && !c.blocked && c.id != moved.id)
+        .map(|c| c.label.clone())
+        .collect();
+    (!taken.is_empty()).then(|| format!("{} already did {}: see Issues.", key_label(to), taken.join(", ")))
+}
+
+// ---------- reset ----------
+
+/// Puts one key back to what the default does with it in this state.
+pub fn reset_key(doc: &Doc, default: &Doc, state_id: &str, key: &str) -> OpResult {
+    let state = st(state_id)?;
+    let k = canon_key(key).ok_or_else(|| format!("\"{key}\" is not a key the game knows"))?;
+    let dm = Model::build(default);
+    let mut d = doc.clone();
+    let mut m = Model::build(&d);
+    let mut order: Vec<String> = Vec::new();
+    for name in state.sections {
+        for n in m.chain_of(name) {
+            if !order.contains(&n) {
+                order.push(n);
+            }
+        }
+    }
+    let sig = |ws: &[String]| ws.join(" ");
+    // sections: this key's lines go back to the default's
+    for name in &order {
+        let Some(sec) = m.section(name) else { continue };
+        let def_sec = dm.section(name);
+        let cur: Vec<_> = sec.binds.iter().filter(|b| b.key == k).collect();
+        let def: Vec<_> = def_sec.map(|s| s.binds.iter().filter(|b| b.key == k).collect()).unwrap_or_default();
+        let same = cur.len() == def.len() && cur.iter().zip(&def).all(|(a, b)| sig(&a.words) == sig(&b.words));
+        if same {
+            continue;
+        }
+        let cur_idx: Vec<usize> = cur.iter().map(|b| b.idx).collect();
+        let def_raw: Vec<String> = def.iter().map(|b| default.lines[b.idx].raw.clone()).collect();
+        let def_words: Vec<String> = def.iter().map(|b| sig(&b.words)).collect();
+        d.remove_lines(&cur_idx);
+        if !def_raw.is_empty() {
+            let at = end_of_section(&d, name).unwrap_or(d.lines.len());
+            d.insert_lines(at, &def_raw);
+        }
+        m = Model::build(&d);
+        // a moved copy of what came back (the same words on another key, not in the default) goes
+        for w in &def_words {
+            let Some(s2) = m.section(name) else { break };
+            let dup: Vec<usize> = s2
+                .binds
+                .iter()
+                .filter(|x| x.key != k && &sig(&x.words) == w && !def_sec.is_some_and(|ds| ds.binds.iter().any(|db| db.key == x.key && &sig(&db.words) == w)))
+                .map(|x| x.idx)
+                .collect();
+            if !dup.is_empty() {
+                d.remove_lines(&dup);
+                m = Model::build(&d);
+            }
+        }
+    }
+    // [native]: this key's actions in this state go back to the default's
+    let class_ok = |w: &str, ctx: &'static str| state.classes.contains(&class_of_word(&norm(w).unwrap_or_default()).unwrap_or(ctx));
+    let def_native: Vec<_> = dm.native.iter().filter(|n| n.key == k).collect();
+    let want: Vec<String> = def_native.iter().flat_map(|n| n.words.iter().filter(|w| class_ok(w, n.ctx)).cloned()).collect();
+    let mut drop = Vec::new();
+    let mut cur_lines: Vec<_> = m.native.iter().filter(|n| n.key == k).cloned().collect();
+    cur_lines.sort_by_key(|n| std::cmp::Reverse(n.idx));
+    for n in &cur_lines {
+        let keep: Vec<&String> = n.words.iter().filter(|w| !class_ok(w, n.ctx)).collect();
+        if keep.len() == n.words.len() {
+            continue;
+        }
+        if keep.is_empty() {
+            drop.push(n.idx);
+        } else {
+            d.edit_bind(n.idx, None, Some(&join(&keep)))?;
+        }
+    }
+    d.remove_lines(&drop);
+    // each line goes back beside its neighbour from the default, so it lands in the same block
+    // (on foot, in vehicles, generated...) and counts for the same states
+    let mut put_back: Vec<(usize, String)> = Vec::new(); // (default line, the text written for it)
+    for (j, n) in dm.native.iter().enumerate() {
+        if n.key != k {
+            continue;
+        }
+        let ok: Vec<&String> = n.words.iter().filter(|w| class_ok(w, n.ctx)).collect();
+        if ok.is_empty() {
+            continue;
+        }
+        let raw = if ok.len() == n.words.len() { default.lines[n.idx].raw.clone() } else { format_bind(&k, &join(&ok)) };
+        m = Model::build(&d);
+        let anchor = dm.native[..j]
+            .iter()
+            .rev()
+            .find_map(|p| {
+                let want = put_back.iter().find(|(i, _)| *i == p.idx).map_or(&default.lines[p.idx].raw, |(_, r)| r);
+                m.native.iter().find(|c| &d.lines[c.idx].raw == want).map(|c| c.idx + 1)
+            })
+            .or_else(|| m.native.iter().rfind(|c| c.ctx == n.ctx && c.generated == n.generated).map(|c| c.idx + 1))
+            .or_else(|| end_of_section(&d, "native"));
+        if let Some(at) = anchor {
+            d.insert_lines(at, std::slice::from_ref(&raw));
+            put_back.push((n.idx, raw));
+        }
+    }
+    // what came back, if the default has it on this key only, mustn't also sit on another key
+    let mut def_keys: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for n in &dm.native {
+        for w in &n.words {
+            if let Some(a) = norm(w) {
+                def_keys.entry(a).or_default().insert(n.key.clone());
+            }
+        }
+    }
+    let restored: BTreeSet<String> = want.iter().filter_map(|w| norm(w)).filter(|w| def_keys.get(w).is_some_and(|s| s.len() == 1)).collect();
+    m = Model::build(&d);
+    let mut gone = Vec::new();
+    let mut others: Vec<_> = m.native.iter().filter(|n| n.key != k).cloned().collect();
+    others.sort_by_key(|n| std::cmp::Reverse(n.idx));
+    for n in &others {
+        let keep: Vec<&String> = n.words.iter().filter(|w| !norm(w).is_some_and(|x| restored.contains(&x))).collect();
+        if keep.len() == n.words.len() {
+            continue;
+        }
+        if keep.is_empty() {
+            gone.push(n.idx);
+        } else {
+            d.edit_bind(n.idx, None, Some(&join(&keep)))?;
+        }
+    }
+    d.remove_lines(&gone);
+    Ok((d, Vec::new()))
+}
+
+/// Whether a key differs from the default in a state.
+pub fn key_changed(doc: &Doc, default: &Doc, state_id: &str, key: &str) -> bool {
+    let Some(s) = state(state_id) else { return false };
+    let (a, b) = (state_view(&Model::build(doc), s), state_view(&Model::build(default), s));
+    super::model::slot_sig(a.keys.get(key)) != super::model::slot_sig(b.keys.get(key))
+}
+
+/// The label a key shows in a state (for notes and tests).
+pub fn key_function(doc: &Doc, state_id: &str, key: &str) -> Option<String> {
+    let v = state_view(&Model::build(doc), state(state_id)?);
+    primary(v.keys.get(key)?).map(|c| c.label.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn def() -> Doc {
+        Doc::parse(crate::editor::default_ini())
+    }
+
+    fn native_line(d: &Doc, key: &str, word: &str) -> Option<String> {
+        Model::build(d).native.iter().find(|n| n.key == key && n.words.iter().any(|w| w == word)).map(|n| d.lines[n.idx].raw.clone())
+    }
+
+    fn control(d: &Doc, state_id: &str, key: &str, label: &str) -> Control {
+        let v = state_view(&Model::build(d), state(state_id).unwrap());
+        v.keys[key].controls.iter().find(|c| c.label == label).cloned().unwrap()
+    }
+
+    #[test]
+    fn moving_a_native_control_keeps_its_line() {
+        let d = def();
+        let jump = control(&d, "foot", "Space", "Jump");
+        let (d2, _) = move_control(&d, "foot", &jump, "Space", "J").unwrap();
+        assert_eq!(native_line(&d2, "J", "JUMP").as_deref(), Some("J = JUMP"));
+        assert_eq!(native_line(&d2, "Space", "JUMP"), None);
+        assert_eq!(d2.lines.len(), d.lines.len());
+        assert_eq!(key_function(&d2, "foot", "J").as_deref(), Some("Jump"));
+        // moving part of a line splits it
+        let (d3, _, n) = move_native_words(&d, "LShift", "K", &["VEH_PUSHBIKE_SPRINT_ALT".into()]).unwrap();
+        assert_eq!(n, 1);
+        assert!(native_line(&d3, "LShift", "SPRINT").unwrap().starts_with("LShift = SPRINT   #"));
+        assert_eq!(native_line(&d3, "K", "VEH_PUSHBIKE_SPRINT_ALT").as_deref(), Some("K = VEH_PUSHBIKE_SPRINT_ALT"));
+    }
+
+    #[test]
+    fn moving_a_section_line_renames_it() {
+        let d = def();
+        let fwd = control(&d, "foot", "W", "Move forward");
+        let (d2, _) = move_control(&d, "foot", &fwd, "W", "Up").unwrap();
+        let m = Model::build(&d2);
+        assert!(m.section("foot").unwrap().binds.iter().any(|b| b.key == "Up" && b.words == ["@LS_UP"]));
+        assert!(!m.section("foot").unwrap().binds.iter().any(|b| b.key == "W"));
+        // an inherited line is written into the state's own section
+        let steer = control(&d, "car", "A", "Steer left");
+        let (d3, notes) = move_control(&d, "car", &steer, "A", "Left").unwrap();
+        let car = Model::build(&d3);
+        let car = car.section("car").unwrap();
+        assert!(car.binds.iter().any(|b| b.key == "A" && b.words.is_empty()));
+        assert!(car.binds.iter().any(|b| b.key == "Left" && b.words == ["@STEER_LEFT"]));
+        assert!(notes[0].contains("[car] only"));
+    }
+
+    #[test]
+    fn swapping_and_clearing() {
+        let d = def();
+        let (d2, _) = swap_keys(&d, "foot", "Space", "LCtrl").unwrap();
+        assert_eq!(key_function(&d2, "foot", "LCtrl").as_deref(), Some("Jump"));
+        assert_eq!(key_function(&d2, "foot", "Space").as_deref(), Some("Crouch / dive"));
+        assert!(!Model::build(&d2).keys_seen.contains("F24"));
+        // back again: the same functions where they were
+        let (d3, _) = swap_keys(&d2, "foot", "Space", "LCtrl").unwrap();
+        assert_eq!(key_function(&d3, "foot", "Space").as_deref(), Some("Jump"));
+        let (d4, _) = clear_key(&d, "foot", "Space").unwrap();
+        assert_eq!(native_line(&d4, "Space", "JUMP"), None);
+        assert!(super::super::model::warnings(&Model::build(&d4)).iter().any(|w| w.text.contains("Jump")));
+        // an inherited section line is blocked in the own section
+        let steer = control(&d, "car", "A", "Steer left");
+        let (d5, _) = clear_control(&d, "car", &steer, "A").unwrap();
+        assert!(Model::build(&d5).section("car").unwrap().binds.iter().any(|b| b.key == "A" && b.words.is_empty()));
+    }
+
+    #[test]
+    fn reset_puts_the_default_back() {
+        let d = def();
+        let (d2, _) = swap_keys(&d, "foot", "Space", "LCtrl").unwrap();
+        let (d3, _) = reset_key(&d2, &d, "foot", "Space").unwrap();
+        let (d4, _) = reset_key(&d3, &d, "foot", "LCtrl").unwrap();
+        assert_eq!(key_function(&d4, "foot", "Space").as_deref(), Some("Jump"));
+        assert_eq!(key_function(&d4, "foot", "LCtrl").as_deref(), Some("Crouch / dive"));
+        assert!(!key_changed(&d4, &d, "foot", "Space"));
+        let fwd = control(&d, "foot", "W", "Move forward");
+        let (m, _) = move_control(&d, "foot", &fwd, "W", "Up").unwrap();
+        let (r, _) = reset_key(&m, &d, "foot", "W").unwrap();
+        assert_eq!(key_function(&r, "foot", "W").as_deref(), Some("Move forward"));
+        assert_eq!(key_function(&r, "foot", "Up"), key_function(&d, "foot", "Up")); // its default again (Phone respond)
+        assert!(!key_changed(&r, &d, "foot", "Up"));
+    }
+
+    #[test]
+    fn options_and_aliases() {
+        let d = def();
+        let (d2, notes) = set_option(&d, "options", "log", "on").unwrap();
+        assert!(notes.is_empty());
+        assert_eq!(Model::build(&d2).option("log"), Some("on"));
+        let (d3, notes) = set_option(&d, "mouse", "brand_new", "1").unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(Model::build(&d3).mouse_option("brand_new"), Some("1"));
+        let (d4, n) = retarget_aliases(&Doc::parse("[foot]\nE = short(0-80):key:F21 hold:key:f21\n"), "F21", "F23");
+        assert_eq!(n, 1);
+        assert_eq!(d4.lines[1].raw, "E = short(0-80):key:F23 hold:key:F23");
+    }
+}
