@@ -53,12 +53,13 @@ key onto another to swap them. **Save** writes the file (it backs up the old one
 game runs, saved changes go live within a second; changes to `[native]` keys wait until the game
 has closed and are written then, since changing those mid-game can crash it.
 
-The **Settings** tab keeps profiles (sets of bindings to switch between with a click or a global
-hotkey such as `Alt+F2`, also while you play), backups, mouse and timing options, presets, and the
-switch for the run log. The app keeps its own files in `%APPDATA%\truekeys` (Windows) or
-`~/.config/truekeys` (Linux); a file named `portable.txt` beside the program keeps them in a
-`truekeys-data` folder beside it instead. On Linux, the global hotkeys need X11 or XWayland (games
-under Wine use XWayland).
+**Presets** are sets of bindings to switch between: the Preset menu on the Bindings tab, or a
+global hotkey such as `Alt+F2`, also while you play. Switching puts that preset in the game's
+`truekeys.ini`; Save also updates the preset in use. The **Settings** tab manages your presets
+and has backups, mouse and timing options, and the switch for the run log. The app keeps its own
+files (settings, presets, backups) in a `truekeys-data` folder beside the program and nowhere else:
+move or copy the two together. On Linux, the global hotkeys need X11 or XWayland (games under Wine
+use XWayland).
 
 ### PengVIn
 

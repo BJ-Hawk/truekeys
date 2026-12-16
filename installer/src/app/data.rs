@@ -1,29 +1,22 @@
 //! Where the app keeps its own files, and its settings.
 //!
-//! The data folder is `%APPDATA%\truekeys` on Windows and `$XDG_CONFIG_HOME/truekeys` (else
-//! `~/.config/truekeys`) on Linux. A file named `portable.txt` beside the program keeps everything
-//! in a `truekeys-data` folder beside it instead. Settings are one small `settings.ini` of
-//! `name = value` lines; anything missing or unreadable falls back to the default.
+//! Everything the app keeps (settings, presets, backups, waiting [native] changes) is in a
+//! `truekeys-data` folder beside the program, and nowhere else. Settings are one small
+//! `settings.ini` of `name = value` lines; anything missing or unreadable falls back to the default.
 
 use std::path::{Path, PathBuf};
 
 use super::files::atomic_write;
 
-/// The app's data folder (made on first write).
+/// The app's data folder: `truekeys-data` beside the program (made on first write).
 pub fn data_dir() -> PathBuf {
-    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
-        if dir.join("portable.txt").is_file() {
-            return dir.join("truekeys-data");
-        }
+    // Debug builds: TRUEKEYS_DATA=<folder> instead (the snapshot scripts use their own).
+    #[cfg(debug_assertions)]
+    if let Some(d) = std::env::var_os("TRUEKEYS_DATA") {
+        return PathBuf::from(d);
     }
-    #[cfg(windows)]
-    let base = std::env::var_os("APPDATA").map(PathBuf::from);
-    #[cfg(not(windows))]
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
-    base.unwrap_or_else(std::env::temp_dir).join("truekeys")
+    let beside = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    beside.unwrap_or_else(|| PathBuf::from(".")).join("truekeys-data")
 }
 
 /// The app's settings.
@@ -141,6 +134,14 @@ pub fn unix_now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_lives_beside_the_program() {
+        if std::env::var_os("TRUEKEYS_DATA").is_none() {
+            let exe = std::env::current_exe().unwrap();
+            assert_eq!(data_dir(), exe.parent().unwrap().join("truekeys-data"));
+        }
+    }
 
     #[test]
     fn settings_round_trip_and_defaults() {
