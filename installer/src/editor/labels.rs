@@ -192,6 +192,16 @@ pub fn section_action_label(action: &str) -> Option<&'static str> {
 
 /// "VEH_PUSHBIKE_FRONT_BRAKE" -> "Pushbike front brake".
 pub fn prettify(word: &str) -> String {
+    let bare = word.trim_start_matches("INPUT_");
+    let bare = bare.split('*').next().unwrap_or(bare);
+    if let Some(l) = super::actions::label_of(bare) {
+        return l.to_string();
+    }
+    prettify_raw(word)
+}
+
+/// [`prettify`] from the name alone (no catalogue).
+pub fn prettify_raw(word: &str) -> String {
     let w = word.strip_prefix("INPUT_").unwrap_or(word);
     let w = w.split('*').next().unwrap_or(w);
     let mut w = w;
@@ -248,9 +258,13 @@ mod tests {
 
     #[test]
     fn names_read_well() {
-        assert_eq!(prettify("VEH_PUSHBIKE_FRONT_BRAKE"), "Pushbike front brake");
-        assert_eq!(prettify("ID_2a6"), "Unnamed action 2A6");
-        assert_eq!(prettify("INPUT_MOVE_UD*-1"), "Move ud");
+        // From the name alone, and through the action catalogue.
+        assert_eq!(prettify_raw("VEH_PUSHBIKE_FRONT_BRAKE"), "Pushbike front brake");
+        assert_eq!(prettify_raw("ID_2a6"), "Unnamed action 2A6");
+        assert_eq!(prettify_raw("INPUT_MOVE_UD*-1"), "Move ud");
+        assert_eq!(prettify("VEH_PUSHBIKE_FRONT_BRAKE"), "Front brake");
+        assert!(!prettify("INPUT_MOVE_UD*-1").contains(" ud"), "{}", prettify("MOVE_UD"));
+        assert!(!prettify("ID_2A6").starts_with("Unnamed action"));
         assert_eq!(class_of_word("VEH_FLY_YAW_LEFT"), Some("air"));
         assert_eq!(class_of_word("JUMP"), None);
         assert_eq!(control_of_word("dive").map(|c| c.id), Some("crouch"));

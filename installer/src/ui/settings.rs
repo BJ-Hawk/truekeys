@@ -1,4 +1,4 @@
-//! The Settings tab: everything that isn't the keyboard, in a few cards: profiles and their
+//! The Settings tab: everything that isn't the keyboard, in a few cards: presets and their
 //! hotkeys, the game (logging, undoing a rejected save), backups, mouse and timing, and where the
 //! bindings start from.
 
@@ -29,7 +29,7 @@ impl SettingsTab {
     pub fn ui(&mut self, ui: &mut egui::Ui, shared: &mut Shared, extra: impl FnOnce(&mut egui::Ui, &mut Shared), req: &mut Requests) {
         super::page(ui, 880.0, |ui| {
             ui.label(RichText::new("Settings").size(22.0).strong());
-            ui.label(theme::muted("Profiles, hotkeys, the game and backups. Your key bindings are on the Bindings tab."));
+            ui.label(theme::muted("Presets, hotkeys, the game and backups. Your key bindings are on the Bindings tab."));
             ui.add_space(12.0);
             self.profiles(ui, shared, req);
             ui.add_space(12.0);
@@ -46,9 +46,9 @@ impl SettingsTab {
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.vertical(|ui| theme::title(ui, "Profiles", Some("Sets of bindings to switch between, with a click or a hotkey, also while you play.")));
+                ui.vertical(|ui| theme::title(ui, "Your presets", Some("Your own sets of bindings. Switch with the Preset menu on the Bindings tab, or a hotkey while you play.")));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    if ui.button("Import…").on_hover_text("Add truekeys.ini files as profiles").clicked() {
+                    if ui.button("Import…").on_hover_text("Add truekeys.ini files as presets").clicked() {
                         if let Some(files) = rfd::FileDialog::new().add_filter("truekeys.ini", &["ini", "txt"]).pick_files() {
                             let mut n = 0;
                             for f in files {
@@ -59,10 +59,10 @@ impl SettingsTab {
                                     }
                                 }
                             }
-                            shared.toast(format!("Imported {n} profile{}.", if n == 1 { "" } else { "s" }), n > 0);
+                            shared.toast(format!("Imported {n} preset{}.", if n == 1 { "" } else { "s" }), n > 0);
                         }
                     }
-                    if ui.add(theme::primary("Save current bindings as a profile")).clicked() {
+                    if ui.add(theme::primary("Save current bindings as a preset")).clicked() {
                         req.save_as_profile = true;
                     }
                 });
@@ -71,7 +71,7 @@ impl SettingsTab {
             if shared.profiles.list.is_empty() {
                 egui::Frame::new().fill(theme::CAP_OFF).corner_radius(8).inner_margin(14).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(theme::muted("No profiles yet. Set up your keys on the Bindings tab, then save them here as a profile."));
+                    ui.label(theme::muted("No presets of your own yet. Set up your keys on the Bindings tab, then save them as a preset."));
                 });
             }
             let ids: Vec<String> = shared.profiles.list.iter().map(|p| p.id.clone()).collect();
@@ -84,7 +84,7 @@ impl SettingsTab {
             ui.add_space(10.0);
             theme::divider(ui);
             let cycle = shared.settings.cycle_hotkey.clone();
-            theme::row(ui, "Next profile", Some("Applies the profile after the active one."), |ui| {
+            theme::row(ui, "Next preset", Some("Switches to the preset after the one in use."), |ui| {
                 if let Some(v) = hotkey_field(ui, "cycle", &cycle, shared.hotkey_problem(&cycle).is_some()) {
                     shared.settings.cycle_hotkey = v;
                     shared.save_settings();
@@ -133,7 +133,7 @@ impl SettingsTab {
                 _ => {
                     ui.label(RichText::new(&p.name).color(theme::TEXT).size(15.0));
                     if active {
-                        theme::pill(ui, "Active", theme::ACCENT);
+                        theme::pill(ui, "In use", theme::ACCENT);
                     }
                 }
             }
@@ -177,7 +177,7 @@ impl SettingsTab {
                     }
                     return;
                 }
-                if ui.add_enabled(!shared.busy(), egui::Button::new("Apply")).on_hover_text("Save this profile as the game's truekeys.ini").clicked() {
+                if ui.add_enabled(!shared.busy(), egui::Button::new("Use")).on_hover_text("Put this preset in the game").clicked() {
                     shared.apply_profile(&p.id);
                 }
                 if let Some(v) = hotkey_field(ui, &p.id, &p.hotkey, shared.hotkey_problem(&p.hotkey).is_some()) {

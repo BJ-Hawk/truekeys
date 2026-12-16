@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::doc::{format_bind, Doc};
 use super::keys::{canon_key, key_eq, key_label};
-use super::labels::{class_of_word, control_by_id};
+use super::labels::{class_of_word, control_by_id, prettify};
 use super::model::{action_of, primary, state, state_view, Control, Model, Src, State};
 
 /// The edited document and notes for the person.
@@ -51,6 +51,85 @@ pub fn set_bind(doc: &Doc, section: &str, key: &str, value: &str) -> OpResult {
     let at = end_of_section(doc, section).ok_or_else(|| format!("no [{section}] section in this file"))?;
     d.insert_lines(at, &[format_bind(&k, value)]);
     Ok((d, Vec::new()))
+}
+
+/// Where a new action goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddTo {
+    /// The state's own section: live, only in that state (and the states that inherit it).
+    Section,
+    /// `[native]`: the game's own binding for the action (prompts show the key); it applies
+    /// when the game starts, and each action has one key there.
+    Native,
+}
+
+/// Adds `action` (a name as truekeys.ini writes it, without INPUT_) to what `key` does.
+/// Section: added to the key's line in the state's own section; a key that only had its parent's
+/// line gets its own line with the parent's actions kept. Native: added to the key's [native]
+/// line (or a new one); the action leaves any other key's [native] line, since the game takes
+/// one key per action.
+pub fn add_action(doc: &Doc, state_id: &str, key: &str, action: &str, to: AddTo) -> OpResult {
+    let k = canon_key(key).ok_or_else(|| format!("\"{key}\" is not a key the game knows"))?;
+    let word = action.trim().trim_start_matches("INPUT_").to_string();
+    if word.is_empty() || !word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(format!("\"{action}\" is not an action name"));
+    }
+    let up = word.to_ascii_uppercase();
+    let m = Model::build(doc);
+    let mut d = doc.clone();
+    let mut notes = Vec::new();
+    match to {
+        AddTo::Native => {
+            // Off any other key first (one key per action in [native]).
+            for n in m.native.iter().rev().filter(|n| !key_eq(&n.key, &k) && !n.generated) {
+                if n.words.iter().any(|w| action_of(w).as_deref() == Some(up.as_str())) {
+                    let keep: Vec<String> = n.words.iter().filter(|w| action_of(w).as_deref() != Some(up.as_str())).cloned().collect();
+                    if keep.is_empty() {
+                        d.remove_lines(&[n.idx]);
+                    } else {
+                        d.edit_bind(n.idx, None, Some(&keep.join(" ")))?;
+                    }
+                    notes.push(format!("{} was on {}: moved, the game takes one key per native action", prettify(&word), key_label(&n.key)));
+                }
+            }
+            let m = Model::build(&d);
+            if let Some(n) = m.native.iter().rev().find(|n| key_eq(&n.key, &k) && !n.generated) {
+                if n.words.iter().any(|w| action_of(w).as_deref() == Some(up.as_str())) {
+                    return Ok((doc.clone(), vec![format!("{} already has it", key_label(&k))]));
+                }
+                let value = format!("{} {word}", n.words.join(" "));
+                d.edit_bind(n.idx, None, Some(&value))?;
+            } else {
+                let at = m.native.iter().filter(|n| !n.generated).map(|n| n.idx + 1).max().or_else(|| end_of_section(&d, "native")).ok_or("this file has no [native] section")?;
+                d.insert_lines(at, &[format_bind(&k, &word)]);
+            }
+            notes.push("Native keys change when the game starts: restart it to use this one.".into());
+        }
+        AddTo::Section => {
+            let st = state(state_id).ok_or("unknown state")?;
+            let own = st.sections[0];
+            if m.section(own).is_none() {
+                return Err(format!("this file has no [{own}] section"));
+            }
+            let mine = m.section(own).and_then(|s| s.binds.iter().rev().find(|b| key_eq(&b.key, &k)).cloned());
+            let mut words: Vec<String> = match &mine {
+                Some(b) => b.words.clone(),
+                // Inherited: start from what the parent gives this key, so that stays.
+                None => {
+                    let v = state_view(&m, st);
+                    v.keys.get(&k).and_then(|s| s.controls.iter().find(|c| matches!(c.src, Src::Section) && !c.blocked)).map(|c| c.words.clone()).unwrap_or_default()
+                }
+            };
+            if words.iter().any(|w| action_of(w).as_deref() == Some(up.as_str())) {
+                return Ok((doc.clone(), vec![format!("{} already does that here", key_label(&k))]));
+            }
+            words.push(word);
+            let (nd, n) = set_bind(&d, own, &k, &words.join(" "))?;
+            d = nd;
+            notes.extend(n);
+        }
+    }
+    Ok((d, notes))
 }
 
 /// Removes every `Key = ...` line of a section.
@@ -594,5 +673,42 @@ mod tests {
         let (d4, n) = retarget_aliases(&Doc::parse("[foot]\nE = short(0-80):key:F21 hold:key:f21\n"), "F21", "F23");
         assert_eq!(n, 1);
         assert_eq!(d4.lines[1].raw, "E = short(0-80):key:F23 hold:key:F23");
+    }
+}
+
+#[cfg(test)]
+mod add_action_tests {
+    use super::*;
+
+    fn def() -> Doc {
+        Doc::parse(crate::editor::default_ini())
+    }
+
+    #[test]
+    fn section_add_keeps_the_line_and_appends() {
+        let (d, _) = add_action(&def(), "foot", "J", "PING", AddTo::Section).unwrap();
+        let m = Model::build(&d);
+        let b = m.section("foot").unwrap().binds.iter().find(|b| b.key == "J").unwrap();
+        assert_eq!(b.words, ["PING"]);
+        let (d2, _) = add_action(&d, "foot", "J", "INPUT_COVER", AddTo::Section).unwrap();
+        let b = Model::build(&d2).section("foot").unwrap().binds.iter().find(|b| b.key == "J").cloned().unwrap();
+        assert_eq!(b.words, ["PING", "COVER"]);
+        // Twice: no change.
+        let (d3, notes) = add_action(&d2, "foot", "J", "COVER", AddTo::Section).unwrap();
+        assert_eq!(d3.text(), d2.text());
+        assert!(notes[0].contains("already"));
+    }
+
+    #[test]
+    fn native_add_moves_the_action_off_its_old_key() {
+        let d = def();
+        let jump_on = |d: &Doc| Model::build(d).native.iter().filter(|n| !n.generated && n.words.iter().any(|w| w == "JUMP")).map(|n| n.key.clone()).collect::<Vec<_>>();
+        assert_eq!(jump_on(&d), ["Space"]);
+        let (d2, notes) = add_action(&d, "foot", "J", "JUMP", AddTo::Native).unwrap();
+        assert_eq!(jump_on(&d2), ["J"]);
+        assert!(notes.iter().any(|n| n.contains("moved")));
+        assert!(Model::build(&d2).issues.is_empty());
+        assert!(add_action(&d, "foot", "Nope", "JUMP", AddTo::Native).is_err());
+        assert!(add_action(&d, "foot", "J", "JUMP; rm", AddTo::Native).is_err());
     }
 }

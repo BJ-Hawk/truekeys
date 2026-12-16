@@ -4,6 +4,7 @@
 //! Ported from ClearW0lf's truekeys editor (GPL-3.0-or-later, used here under GPL-3.0) and updated
 //! for the current default truekeys.ini.
 
+pub mod actions;
 pub mod doc;
 pub mod keys;
 pub mod layout;

@@ -171,12 +171,26 @@ impl Shared {
         h.failed.get(text).cloned()
     }
 
+    /// Puts a preset in the game (one of yours by id, or a built-in one: `builtin:<id>`).
     pub fn apply_profile(&mut self, id: &str) {
+        if let Some((name, text)) = builtin_preset(id) {
+            self.apply(text, &name, Some(id.to_string()));
+            return;
+        }
         let Some(p) = self.profiles.get(id).cloned() else { return };
         match self.profiles.text(id) {
             Some(text) => self.apply(text, &p.name, Some(p.id)),
-            None => self.toast(format!("Couldn't read the profile {}.", p.name), false),
+            None => self.toast(format!("Couldn't read the preset {}.", p.name), false),
         }
+    }
+
+    /// The preset in use: (id, name, built in).
+    pub fn active_preset(&self) -> Option<(String, String, bool)> {
+        let id = &self.settings.active_profile;
+        if let Some((name, _)) = builtin_preset(id) {
+            return Some((id.clone(), name, true));
+        }
+        self.profiles.get(id).map(|p| (p.id.clone(), p.name.clone(), false))
     }
 
     /// Puts back the newest backup (the file as it was before the last change).
@@ -279,6 +293,16 @@ impl Shared {
             }
         });
     }
+}
+
+/// The built-in presets, by `builtin:<id>`: (name, text). Default is the shipped truekeys.ini;
+/// the others are its edits (editor::presets) applied to it.
+pub fn builtin_preset(id: &str) -> Option<(String, String)> {
+    let pid = id.strip_prefix("builtin:")?;
+    let p = crate::editor::presets::PRESETS.iter().find(|p| p.id == pid)?;
+    let default = crate::editor::doc::Doc::parse(crate::editor::default_ini());
+    let text = if pid == "default" { crate::editor::default_ini().to_string() } else { crate::editor::presets::apply(pid, &default, &default).ok()?.doc.text() };
+    Some((p.label.to_string(), text))
 }
 
 /// A centred column of at most `max_width`, scrolled when it doesn't fit.
@@ -448,6 +472,25 @@ fn tab_button(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
 }
 
 impl eframe::App for App {
+    /// Debug builds: TRUEKEYS_SNAPSHOT_DRAG=x1,y1,x2,y2 presses at (x1, y1), moves to (x2, y2) and
+    /// keeps holding, so the snapshot shows a drag in progress.
+    #[cfg(debug_assertions)]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let Some((_, frame)) = &self.snapshot else { return };
+        let Some(v) = std::env::var("TRUEKEYS_SNAPSHOT_DRAG").ok() else { return };
+        let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        let [x1, y1, x2, y2] = n[..] else { return };
+        let f = *frame as f32;
+        let at = |t: f32| egui::pos2(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+        let mods = egui::Modifiers::NONE;
+        match *frame {
+            10 => raw.events.push(egui::Event::PointerMoved(at(0.0))),
+            12 => raw.events.push(egui::Event::PointerButton { pos: at(0.0), button: egui::PointerButton::Primary, pressed: true, modifiers: mods }),
+            14..=30 => raw.events.push(egui::Event::PointerMoved(at(((f - 14.0) / 16.0).min(1.0)))),
+            _ => {}
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(debug_assertions)]
         self.snapshot(ctx);
@@ -471,16 +514,8 @@ impl eframe::App for App {
                     .frame(egui::Frame::new().fill(theme::BG))
                     .show(ctx, |ui| self.settings.ui(ui, &mut self.shared, |ui, sh| bindings.settings_cards(ui, sh), &mut req));
                 if req.save_as_profile {
-                    match self.bindings.text().map(str::to_string) {
-                        Some(text) => {
-                            let n = self.shared.profiles.list.len() + 1;
-                            match self.shared.profiles.create(&format!("Profile {n}"), &text) {
-                                Ok(p) => self.shared.toast(format!("Saved as \"{}\". Click ⋯ to rename it.", p.name), true),
-                                Err(e) => self.shared.toast(format!("Couldn't save the profile: {e}"), false),
-                            }
-                        }
-                        None => self.shared.toast("Choose the game folder first: there are no bindings to save yet.", false),
-                    }
+                    self.bindings.ask_save_as();
+                    self.tab = Tab::Bindings;
                 }
                 if let Some((text, _)) = req.open_text {
                     self.bindings.open_text(text);
