@@ -1563,7 +1563,8 @@ mod game {
                 // Once per load: every action's bindings as the game set them up (the game's own
                 // lists, not the mod's), to truekeys-bindings-dump.tsv: id, name, then per mapping
                 // `kind:binding=source[+second][/third] ...` (kind = the descriptor's vtable RVA).
-                if !k.binds_dumped && !rebind_pending {
+                // Only with `log = on`, as the logs: no files of ours in the game's folder otherwise.
+                if !k.binds_dumped && !rebind_pending && k.cfg.log {
                     k.binds_dumped = true;
                     let mut out = String::from("id\tname\tmappings\n");
                     let mut bound = 0;

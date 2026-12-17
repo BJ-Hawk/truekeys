@@ -77,8 +77,8 @@ back:
 - `keyboard_mouse = false` under `[input]` and `key_prompts = false` under `[dev.rico]` in
   `~/.config/PengVIn/config.toml`. PengVIn's own keyboard and mouse mode changes the same places in
   the game's code, so only one of the two can be on. If it is on, truekeys stays off and says so in
-  `truekeys.log`. With another settings file (`--config`) or a profile that switches it on, set the
-  two lines there yourself.
+  `truekeys.log` (written in that case even with logging off). With another settings file
+  (`--config`) or a profile that switches it on, set the two lines there yourself.
 
 PengVIn sends no window messages, so truekeys reads the mouse from the display server (Wayland, or
 X11). PengVIn keeps the pointer hidden and locked to the window, so menus and the map show no
@@ -197,9 +197,11 @@ these copies on Uninstall.
   format: besides plain actions a key can carry `tap:` / `tap(from-to):` (timed taps), `toggle:`
   (on until pressed again), `key:` (acts as another key), `layer:` (a section in front while it is
   held or toggled), `level:` (steps the trigger pressure) and `weapon:` (weapon slots).
-- **Logs** next to the game: `truekeys.log` (start-up, icon library, prompt keycaps, one file
-  replaced each run) and, with `log = on` in `[options]` (off by default; the app's Settings tab has
-  the switch), `truekeys-run<N>.log` (bindings read, states, key presses; the newest 10 are kept).
+- **Logs** next to the game, only with `log = on` in `[options]` (off by default; the app's
+  Settings tab has the switch): `truekeys.log` (start-up, icon library, prompt keycaps, one file
+  replaced each run), `truekeys-run<N>.log` (bindings read, states, key presses; the newest 10 are
+  kept) and `truekeys-bindings-dump.tsv` (the game's own binding table). With logging off,
+  `truekeys.log` only appears when truekeys can't start at all, saying why.
   `truekeys-status.txt` is always there: one small file saying whether truekeys read
   `truekeys.ini` with problems, replaced each time (the app checks it after a save).
 - **Controller** (`host_pad = auto`, the default): press a button on a controller, or push a
@@ -376,11 +378,12 @@ Every layout is also on the [interactive control map](https://fivenine.github.io
 
 ## Troubleshooting
 
-Click a problem to open it. When asking for help, include `truekeys.log`, the newest
+Click a problem to open it. When asking for help, switch the log on first (Settings tab, or
+`log = on` in `truekeys.ini`), play until it happens, then include `truekeys.log`, the newest
 `truekeys-run<N>.log` and your host's log from the start of the run.
 
 <details>
-<summary><b>Installed, but nothing changes in the game (no <code>truekeys.log</code> next to it)</b></summary>
+<summary><b>Installed, but nothing changes in the game (no <code>truekeys-status.txt</code> next to it)</b></summary>
 
 &nbsp;
 
