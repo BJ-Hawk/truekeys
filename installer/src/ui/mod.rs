@@ -486,6 +486,23 @@ impl eframe::App for App {
             }
             return;
         }
+        // TRUEKEYS_SNAPSHOT_TYPE=x,y,text: click there, select all, type the text, press Enter.
+        if let Ok(v) = std::env::var("TRUEKEYS_SNAPSHOT_TYPE") {
+            let mut it = v.splitn(3, ',');
+            let (Some(x), Some(y), Some(text)) = (it.next().and_then(|x| x.trim().parse::<f32>().ok()), it.next().and_then(|y| y.trim().parse::<f32>().ok()), it.next()) else { return };
+            let at = egui::pos2(x, y);
+            let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+            match *frame {
+                10 => raw.events.push(egui::Event::PointerMoved(at)),
+                11 => raw.events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }),
+                12 => raw.events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }),
+                14 => raw.events.push(key(egui::Key::A, egui::Modifiers::COMMAND)),
+                16 => raw.events.push(egui::Event::Text(text.to_string())),
+                18 => raw.events.push(key(egui::Key::Enter, egui::Modifiers::NONE)),
+                _ => {}
+            }
+            return;
+        }
         let Some(v) = std::env::var("TRUEKEYS_SNAPSHOT_DRAG").ok() else { return };
         let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         let [x1, y1, x2, y2] = n[..] else { return };

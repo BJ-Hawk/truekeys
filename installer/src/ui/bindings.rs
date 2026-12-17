@@ -1457,16 +1457,14 @@ impl BindingsTab {
             theme::card().show(&mut cols[0], |ui| {
                 ui.set_width(ui.available_width());
                 theme::title(ui, "Mouse and timing", Some("From truekeys.ini; Save on the Bindings tab writes them."));
-                for (section, key, label, note) in OPTION_ROWS {
+                for (section, key, label, note, lo, hi, whole) in OPTION_ROWS {
                     let current = if *section == "mouse" { ed.model.mouse_option(key) } else { ed.model.option(key) }.unwrap_or("").to_string();
-                    let mut v = current.clone();
-                    theme::row(ui, label, Some(note), |ui| {
-                        let r = ui.add(egui::TextEdit::singleline(&mut v).desired_width(110.0).horizontal_align(egui::Align::Center));
-                        if r.lost_focus() && v.trim() != current {
-                            let (s, k, val) = (*section, *key, v.trim().to_string());
-                            ed.edit(shared, |d| ops::set_option(d, s, k, &val));
-                        }
-                    });
+                    let mut set = None;
+                    theme::row(ui, label, Some(note), |ui| set = number_field(ui, key, &current, *lo, *hi, *whole));
+                    if let Some(val) = set {
+                        let (s, k) = (*section, *key);
+                        ed.edit(shared, |d| ops::set_option(d, s, k, &val));
+                    }
                 }
                 theme::divider(ui);
                 let mut log = ed.model.option("log").is_some_and(|v| v.eq_ignore_ascii_case("on"));
@@ -1530,12 +1528,49 @@ fn section_label(section: &str) -> String {
     }
 }
 
-/// ([section], key, label, note) for the Mouse and timing card.
-const OPTION_ROWS: &[(&str, &str, &str, &str)] = &[
-    ("mouse", "sensitivity", "Mouse sensitivity", "1 is the default; higher turns faster."),
-    ("options", "tap_ms", "Tap time (ms)", "How long a tap action is held."),
-    ("options", "hold_ms", "Hold time (ms)", "Held longer than this counts as a hold."),
+/// ([section], key, label, note, lowest, highest, whole numbers only) for the Mouse and timing card.
+#[allow(clippy::type_complexity)]
+const OPTION_ROWS: &[(&str, &str, &str, &str, f64, f64, bool)] = &[
+    ("mouse", "sensitivity", "Mouse sensitivity", "1 is the default; higher turns faster (0.05 to 10).", 0.05, 10.0, false),
+    ("options", "tap_ms", "Tap time (ms)", "How long a tap action is held.", 10.0, 5000.0, true),
+    ("options", "hold_ms", "Hold time (ms)", "Held longer than this counts as a hold.", 10.0, 5000.0, true),
 ];
+
+/// A number box: what is typed stays until Enter or a click elsewhere, then it is checked and held
+/// between `lo` and `hi`; the new value (as written in the file) when it changed. Arrow up / down
+/// steps it.
+fn number_field(ui: &mut egui::Ui, key: &str, current: &str, lo: f64, hi: f64, whole: bool) -> Option<String> {
+    let id = egui::Id::new(("number-field", key));
+    let mut draft: String = ui.memory(|m| m.data.get_temp::<String>(id)).unwrap_or_else(|| current.to_string());
+    let r = ui.add(egui::TextEdit::singleline(&mut draft).id(id.with("edit")).desired_width(110.0).horizontal_align(egui::Align::Center));
+    let format = |v: f64| if whole { format!("{}", v.round() as i64) } else { let t = format!("{v:.2}"); let t = t.trim_end_matches('0'); if t.ends_with('.') { format!("{t}0") } else { t.to_string() } };
+    let step = if whole { 10.0 } else { 0.05 };
+    let mut out = None;
+    if r.has_focus() {
+        let (up, down) = ui.input(|i| (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown)));
+        if up || down {
+            if let Ok(v) = draft.trim().parse::<f64>() {
+                draft = format((v + if up { step } else { -step }).clamp(lo, hi));
+            }
+        }
+        ui.memory_mut(|m| m.data.insert_temp(id, draft));
+    } else if r.lost_focus() {
+        ui.memory_mut(|m| m.data.remove::<String>(id));
+        match draft.trim().parse::<f64>() {
+            Ok(v) if v.is_finite() => {
+                let val = format(v.clamp(lo, hi));
+                if val != current.trim() {
+                    out = Some(val);
+                }
+            }
+            _ => {} // not a number: the old value stays
+        }
+    }
+    if r.hovered() || r.has_focus() {
+        r.on_hover_text(format!("{} to {}; Enter to set, arrow up / down to step", format(lo), format(hi)));
+    }
+    out
+}
 
 /// One game action: the catalogue's label and its name; what truekeys knows of it on hover.
 fn action_name(ui: &mut egui::Ui, name: &str, size: f32) {
