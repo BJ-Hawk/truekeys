@@ -548,6 +548,7 @@ mod game {
         pool_ball: bool,
         /// weapons.rs: the right hand's item and whether it is a firearm; [melee] is in front.
         hand: Option<((u64, u64), bool)>,
+        hand_raw: Option<Option<(u64, u64)>>,
         melee: bool,
         pool_shot: bool,
         pool_cue: bool,
@@ -2141,7 +2142,14 @@ mod game {
         // game's own equips count. An item not among the carried weapons yet reads them again.
         let mut gun = false;
         if k.weapons_ok && state == "foot" && base != 0 {
-            match crate::weapons::in_hand(base) {
+            let raw = crate::weapons::in_hand(base);
+            if raw != k.hand_raw {
+                k.hand_raw = raw;
+                let what = raw.flatten().map_or_else(|| String::from("empty"), |g| alloc::format!("{} (gun: {:?})", k.slots.describe(g), k.slots.firearm(g)));
+                let l = alloc::format!("HAND right hand: {} | loadout: {}", if raw.is_none() { String::from("unreadable") } else { what }, crate::weapons::loadout_line(base));
+                k.log.line(&l);
+            }
+            match raw {
                 Some(Some(g)) => {
                     if k.hand.map(|h| h.0) != Some(g) {
                         let mut f = k.slots.firearm(g);
@@ -3877,6 +3885,7 @@ mod game {
                 radio_was: false,
                 pool_ball: false,
                 hand: None,
+                hand_raw: None,
                 melee: false,
                 pool_shot: false,
                 pool_cue: false,

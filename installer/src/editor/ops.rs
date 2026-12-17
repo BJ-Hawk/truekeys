@@ -799,11 +799,12 @@ mod tests {
             key_rows(&Model::build(d), &v.keys.get(k).cloned().unwrap_or_default())
         };
         let find = |rows: &[Row], a: &str| rows.iter().find(|r| r.kind == RowKind::Action(a.into())).cloned().unwrap();
-        // R: a [foot] action and a native one, each removable on its own
+        // R: an action behind the hidden key F23 and a native one, each removable on its own
         let r = rows_of(&d, "foot", "R");
         let heavy = find(&r, "MELEE_ATTACK_HEAVY");
-        assert!(matches!(heavy.src, RowSrc::Line { .. }));
-        let (d2, _) = remove_row(&d, "foot", "R", &heavy).unwrap();
+        assert_eq!(heavy.src, RowSrc::Hidden { key: "F23".into() });
+        let (d2, notes) = remove_row(&d, "foot", "R", &heavy).unwrap();
+        assert!(notes.iter().any(|n| n.contains("F23")), "{notes:?}");
         let r2 = rows_of(&d2, "foot", "R");
         assert!(!r2.iter().any(|x| x.kind == RowKind::Action("MELEE_ATTACK_HEAVY".into())));
         assert!(r2.iter().any(|x| x.kind == RowKind::Action("MELEE_ATTACK_LIGHT".into())));

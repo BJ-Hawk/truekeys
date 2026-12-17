@@ -1458,13 +1458,13 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
 
     #[test]
     fn r_also_melees_on_foot() {
-        // Doors: left click's ATTACK stops the kick, so R sends the melee actions too (on foot and
-        // aiming, which falls through to [foot]); vehicles keep R as it was.
+        // Doors and objects: R presses the punches' native key F23 too (on foot and aiming, which
+        // falls through to [foot]); vehicles keep R as it was.
         let (c, _) = Config::parse(include_str!("../../../config/truekeys.ini"));
         let r = key_code("R").unwrap();
         for aim in [false, true] {
             let t = c.lookup(&c.chain("foot", aim), r).expect("R on foot");
-            assert!(t.iter().any(|t| matches!(&t.what, What::Action(n, _, _) if n == "MELEE_ATTACK_HOLD_ON")));
+            assert!(t.iter().any(|t| matches!(t.what, What::Key(k) if k == key_code("F23").unwrap())));
         }
         assert!(c.lookup(&c.chain("car", false), r).is_none());
     }

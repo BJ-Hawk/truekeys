@@ -106,6 +106,17 @@ pub fn in_hand(base: usize) -> Option<Option<(u64, u64)>> {
     Loadout::read(base).map(|l| l.0[0])
 }
 
+/// The six loadout places (hands, holsters, back) for the log: `-` when empty.
+pub fn loadout_line(base: usize) -> String {
+    match Loadout::read(base) {
+        None => String::from("unreadable"),
+        Some(l) => {
+            let parts: Vec<String> = l.0.iter().map(|g| g.map_or_else(|| String::from("-"), |(lo, _)| alloc::format!("{:08x}", lo as u32))).collect();
+            parts.join(" ")
+        }
+    }
+}
+
 /// The slots: items per key 2..=9 (index 0 = key 2), the key in hand (1 unarmed) and each key's
 /// cursor.
 pub struct Slots {
@@ -329,9 +340,18 @@ impl Slots {
         Some(l)
     }
 
-    /// Whether the item `guid` is a firearm (None: not among the carried weapons read so far).
+    /// Whether the item `guid` is a gun (None: not among the carried weapons read so far): the
+    /// firearm bit, or ammo types (the pistol has ammo but not the bit).
     pub fn firearm(&self, guid: (u64, u64)) -> Option<bool> {
-        self.buckets.iter().flatten().find(|i| i.guid == guid).map(|i| i.firearm)
+        self.buckets.iter().flatten().find(|i| i.guid == guid).map(|i| i.firearm || i.ammo != 0)
+    }
+
+    /// The item `guid` for the log: weapon hash, firearm bit, ammo type and key.
+    pub fn describe(&self, guid: (u64, u64)) -> String {
+        match self.buckets.iter().flatten().find(|i| i.guid == guid) {
+            Some(i) => alloc::format!("weapon {:08x} firearm bit {} ammo {:08x} key {}", i.weapon, i.firearm, i.ammo, i.key),
+            None => String::from("not among the carried weapons"),
+        }
     }
 
     /// Takes an equip the game did by itself (the wheel, a pickup), so the keys and the wheel go on
