@@ -75,7 +75,12 @@ pub fn read(stem: &str, raw: &str) -> Result<Incoming, String> {
         return Err("This isn't a truekeys.ini: it has no key bindings.".into());
     }
     let (text, from, changes) = match ini::upgrade(body, payload::INI, payload::PREVIOUS_INIS) {
-        ini::Outcome::Upgraded { text, from, kept } => (text, Some(from).filter(|f| f != "current"), kept),
+        // An earlier default that binds the same as this one (only its comments differ) counts as
+        // this version's.
+        ini::Outcome::Upgraded { text, from, kept } => {
+            let older = payload::PREVIOUS_INIS.iter().find(|(n, _)| *n == from).is_some_and(|(_, t)| !ini::same_bindings_text(t, payload::INI));
+            (text, older.then_some(from), kept)
+        }
         // Already this version's defaults: what it changes is what differs from them.
         ini::Outcome::Current => (body.to_string(), None, ini::merge(body, payload::INI, payload::INI).1),
     };
