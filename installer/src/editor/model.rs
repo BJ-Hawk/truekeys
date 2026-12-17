@@ -192,7 +192,17 @@ pub fn check_word(word: &str, groups: &BTreeMap<String, Group>) -> Option<String
         None => w,
     };
     let name = name.strip_prefix("INPUT_").unwrap_or(name);
-    (name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).then(|| format!("bad action name {word}"))
+    if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+        return Some(format!("bad action name {word}"));
+    }
+    unknown_action(name).then(|| format!("unknown action {name}"))
+}
+
+/// A name the game's action table doesn't have (`ID_<hex>` is any index).
+fn unknown_action(name: &str) -> bool {
+    let name = name.strip_prefix("INPUT_").unwrap_or(name);
+    let by_index = name.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("ID_")) && name.get(3..).is_some_and(|h| u16::from_str_radix(h, 16).is_ok());
+    !by_index && super::actions::find(name).is_none()
 }
 
 // ---------- the model ----------
@@ -354,7 +364,12 @@ impl Model {
                 };
                 m.keys_seen.insert(key.clone());
                 if s.name == "native" {
-                    // the parser takes any word here (an unknown one just isn't in the game's table)
+                    // the parser takes any word here; an unknown one just isn't in the game's table
+                    for w in &b.words {
+                        if unknown_action(w) {
+                            m.issues.push((i, format!("line {}: unknown action {w} (the game skips this word)", i + 1)));
+                        }
+                    }
                     m.native.push(NativeBind { idx: i, key, words: b.words.clone(), ctx, generated, comment: b.comment.clone() });
                     continue;
                 }
@@ -1191,7 +1206,7 @@ mod tests {
     #[test]
     fn words_are_checked_as_the_parser_does() {
         let g = default_model().groups;
-        for ok in ["short(0-80):key:F21", "hold:key:F22", "tap(350-470):HUD_X", "toggle:layer:radio", "VEH_ACCELERATE*level", "ID_302*-0.35", "@ls_up", "weapon:9", "level:+0.05", "pad:LS_UP"] {
+        for ok in ["short(0-80):key:F21", "hold:key:F22", "tap(350-470):HUD_QUICK_SELECT_STICK_UP", "toggle:layer:radio", "VEH_ACCELERATE*level", "ID_302*-0.35", "@ls_up", "weapon:9", "level:+0.05", "pad:LS_UP"] {
             assert_eq!(check_word(ok, &g), None, "{ok}");
         }
         for bad in ["toggle:tap:X", "hold:short:X", "tap(5-1):X", "@NOPE", "key:Win", "pad:ZZ", "A*x", "weapon:0", "layer:", "bad-name"] {

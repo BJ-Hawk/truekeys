@@ -15,6 +15,7 @@ use crate::editor::keys::{self, key_label};
 use crate::editor::labels::Category;
 use crate::editor::model::{self, Model, State, View, WarnKind, Warning, STATES};
 use crate::editor::ops::AddTo;
+use crate::app::share;
 use crate::editor::{actions, layout, ops, presets};
 
 /// The file being edited and its history.
@@ -165,6 +166,8 @@ pub struct BindingsTab {
     save_as: Option<String>,
     /// A preset to switch to once unsaved changes are dealt with.
     switch_to: Option<String>,
+    /// A shared preset being imported: what it is, and the name it will get.
+    import: Option<(share::Incoming, String)>,
     show_numpad: bool,
     /// The default file's text (for the Changes view).
     changes_vs_default: bool,
@@ -194,6 +197,7 @@ impl BindingsTab {
             picker: None,
             save_as: None,
             switch_to: None,
+            import: None,
             show_numpad: false,
             changes_vs_default: false,
             outside_change: false,
@@ -216,6 +220,14 @@ impl BindingsTab {
             }
             if let (Ok(q), Some(k)) = (std::env::var("TRUEKEYS_SNAPSHOT_PICKER"), t.selected.clone()) {
                 t.picker = Some(Picker { key: k, query: q, to: AddTo::Section, unnamed: false, focus: false });
+            }
+            // TRUEKEYS_SNAPSHOT_IMPORT=<file>: the import dialog for that file.
+            if let Some(i) = std::env::var("TRUEKEYS_SNAPSHOT_IMPORT").ok().and_then(|f| {
+                let p = std::path::PathBuf::from(f);
+                share::read(&p.file_stem()?.to_string_lossy(), &crate::app::files::read_text(&p)?).ok()
+            }) {
+                let name = i.name.clone();
+                t.import = Some((i, name));
             }
             if std::env::var("TRUEKEYS_SNAPSHOT_SAVEAS").is_ok() {
                 t.save_as = Some("Driving".into());
@@ -366,6 +378,15 @@ impl BindingsTab {
             if ui.selectable_label(false, "Save as a new preset…").clicked() {
                 self.save_as = Some(String::new());
             }
+            ui.separator();
+            if ui.selectable_label(false, "Import a preset…").on_hover_text("Add a preset someone shared (a .ini file). You can also drop the file on this window.").clicked() {
+                if let Some(path) = rfd::FileDialog::new().add_filter("truekeys preset", &["ini", "txt"]).pick_file() {
+                    self.open_import(&path, shared);
+                }
+            }
+            if ui.selectable_label(false, "Export to share…").on_hover_text("Save the bindings shown here as a file to share. Anyone can import it, on any truekeys version.").clicked() {
+                export_dialog(shared, active.as_ref().map_or("My truekeys keys", |a| a.1.as_str()), self.ed.as_ref().map(|e| e.text.as_str()));
+            }
         });
         if let Some(id) = pick.filter(|id| *id != active_id || dirty) {
             if dirty {
@@ -373,6 +394,106 @@ impl BindingsTab {
             } else {
                 shared.apply_profile(&id);
             }
+        }
+    }
+
+    /// Reads a shared preset file and opens the import dialog for it.
+    pub fn open_import(&mut self, path: &std::path::Path, shared: &mut Shared) {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some(raw) = crate::app::files::read_text(path) else {
+            shared.toast(format!("Couldn't read {}.", path.display()), false);
+            return;
+        };
+        match share::read(&stem, &raw) {
+            Ok(i) => {
+                let name = i.name.clone();
+                self.import = Some((i, name));
+            }
+            Err(e) => shared.toast(e, false),
+        }
+    }
+
+    /// The import dialog: what the shared preset is and changes, then add it (and use it).
+    fn import_dialog(&mut self, ctx: &egui::Context, shared: &mut Shared) {
+        let Some((inc, name)) = self.import.as_mut() else { return };
+        let mut done: Option<bool> = None; // Some(use it)
+        let mut cancel = false;
+        let m = egui::Modal::new(egui::Id::new("import")).frame(egui::Frame::new().fill(theme::PANEL).stroke(Stroke::new(1.0_f32, theme::LINE)).corner_radius(14).inner_margin(20)).show(ctx, |ui| {
+            ui.set_width(540.0);
+            ui.label(RichText::new("Import a preset").size(18.0).strong());
+            let made = match (&inc.made_with, &inc.from) {
+                (Some(v), _) if v == share::VERSION => format!("Made with truekeys {v}, this version."),
+                (Some(v), _) => format!("Made with truekeys {v}. Brought up to this version's defaults: its own changes stay, newer default fixes come in."),
+                (None, Some(_)) => "Made with an earlier truekeys. Brought up to this version's defaults: its own changes stay, newer default fixes come in.".to_string(),
+                (None, None) => "Based on this version's defaults.".to_string(),
+            };
+            ui.label(theme::muted(made));
+            ui.add_space(10.0);
+            ui.label(RichText::new("Name").color(theme::MUTED).size(13.0));
+            ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY).margin(egui::vec2(10.0, 8.0)));
+            ui.add_space(10.0);
+            let n = inc.changed_keys();
+            ui.label(RichText::new(if n == 0 { "Changes: none, these are the default bindings".to_string() } else { format!("Changes from the default bindings: {n} key{}", if n == 1 { "" } else { "s" }) }).color(theme::TEXT).size(14.0));
+            if n > 0 {
+                egui::Frame::new().fill(theme::RAISED).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        for (section, keys) in &inc.changes {
+                            let mut job = egui::text::LayoutJob::default();
+                            let font = egui::FontId::proportional(13.0);
+                            job.append(&section_label(section), 0.0, egui::TextFormat::simple(font.clone(), theme::MUTED));
+                            let names: Vec<String> = keys.iter().map(|k| key_label(k)).collect();
+                            job.append(&names.join(", "), 8.0, egui::TextFormat::simple(font, theme::TEXT));
+                            job.wrap.max_width = ui.available_width();
+                            ui.label(job);
+                        }
+                    });
+                });
+            }
+            if !inc.problems.is_empty() {
+                ui.add_space(8.0);
+                ui.label(RichText::new(format!("{} line{} truekeys will skip:", inc.problems.len(), if inc.problems.len() == 1 { "" } else { "s" })).color(theme::WARN).size(13.0));
+                for p in inc.problems.iter().take(4) {
+                    ui.label(RichText::new(p).color(theme::MUTED).size(12.5));
+                }
+            }
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                let ok = !name.trim().is_empty() && !shared.busy();
+                if ui.add_enabled(ok, theme::primary("Add and use")).on_hover_text("Add it to your presets and put it in the game").clicked() {
+                    done = Some(true);
+                }
+                if ui.add_enabled(!name.trim().is_empty(), egui::Button::new("Add to my presets")).clicked() {
+                    done = Some(false);
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if m.should_close() {
+            cancel = true;
+        }
+        if cancel {
+            self.import = None;
+            return;
+        }
+        let Some(use_it) = done else { return };
+        let (inc, name) = self.import.take().unwrap();
+        match shared.profiles.create(name.trim(), &inc.text) {
+            Ok(p) => {
+                shared.register_hotkeys();
+                if !use_it {
+                    shared.toast(format!("Added {} to your presets.", p.name), true);
+                } else if self.dirty() {
+                    // Unsaved changes here: ask first, as switching presets does.
+                    self.switch_to = Some(p.id);
+                } else {
+                    shared.apply_profile(&p.id);
+                }
+            }
+            Err(e) => shared.toast(format!("Couldn't add the preset: {e}"), false),
         }
     }
 
@@ -509,6 +630,12 @@ impl BindingsTab {
         self.capture_overlay(ctx, shared);
         self.picker_dialog(ctx, shared);
         self.preset_dialogs(ctx, shared);
+        self.import_dialog(ctx, shared);
+        // A preset file dropped on the window: import it.
+        let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        if let Some(path) = dropped.first() {
+            self.open_import(path, shared);
+        }
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context, shared: &mut Shared) {
@@ -1376,6 +1503,30 @@ impl BindingsTab {
                 });
             });
         });
+    }
+}
+
+/// Saves bindings as a file to share (a save dialog for `<name>.ini`).
+pub fn export_dialog(shared: &mut Shared, name: &str, text: Option<&str>) {
+    let Some(text) = text else { return };
+    let file: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) || c.is_control() { '_' } else { c }).collect();
+    if let Some(path) = rfd::FileDialog::new().add_filter("truekeys preset", &["ini"]).set_file_name(format!("{}.ini", file.trim())).save_file() {
+        match std::fs::write(&path, share::export_text(name, text)) {
+            Ok(()) => shared.toast(format!("Saved {}: share it, and anyone can import it.", path.display()), true),
+            Err(e) => shared.toast(format!("Couldn't save: {e}"), false),
+        }
+    }
+}
+
+/// A truekeys.ini section in plain words (the state it is, or its name).
+fn section_label(section: &str) -> String {
+    match section {
+        "native" => "Native keys".into(),
+        "options" => "Options".into(),
+        "mouse" => "Mouse".into(),
+        "groups" => "Groups".into(),
+        "common" => "Every state".into(),
+        s => STATES.iter().find(|st| st.sections[0] == s).map_or_else(|| format!("[{s}]"), |st| st.label.to_string()),
     }
 }
 

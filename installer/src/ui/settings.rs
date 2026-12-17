@@ -56,18 +56,22 @@ impl SettingsTab {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| theme::title(ui, "Your presets", Some("Your own sets of bindings. Switch with the Preset menu on the Bindings tab, or a hotkey while you play.")));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    if ui.button("Import…").on_hover_text("Add truekeys.ini files as presets").clicked() {
-                        if let Some(files) = rfd::FileDialog::new().add_filter("truekeys.ini", &["ini", "txt"]).pick_files() {
-                            let mut n = 0;
+                    if ui.button("Import…").on_hover_text("Add shared presets (.ini files), brought up to this version's defaults").clicked() {
+                        if let Some(files) = rfd::FileDialog::new().add_filter("truekeys preset", &["ini", "txt"]).pick_files() {
+                            let (mut n, mut skipped) = (0, Vec::new());
                             for f in files {
-                                let name = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                                if let Some(text) = crate::app::files::read_text(&f) {
-                                    if shared.profiles.create(&name, &text).is_ok() {
-                                        n += 1;
-                                    }
+                                let stem = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                                match crate::app::files::read_text(&f).ok_or_else(|| "unreadable".to_string()).and_then(|t| crate::app::share::read(&stem, &t)) {
+                                    Ok(i) if shared.profiles.create(&i.name, &i.text).is_ok() => n += 1,
+                                    _ => skipped.push(stem),
                                 }
                             }
-                            shared.toast(format!("Imported {n} preset{}.", if n == 1 { "" } else { "s" }), n > 0);
+                            shared.register_hotkeys();
+                            let mut msg = format!("Imported {n} preset{}.", if n == 1 { "" } else { "s" });
+                            if !skipped.is_empty() {
+                                msg.push_str(&format!(" Not a truekeys preset: {}.", skipped.join(", ")));
+                            }
+                            shared.toast(msg, n > 0);
                         }
                     }
                     if ui.add(theme::primary("Save current bindings as a preset")).clicked() {
@@ -159,14 +163,10 @@ impl SettingsTab {
                         let _ = shared.profiles.shift(&p.id, 1);
                         ui.close_menu();
                     }
-                    if ui.button("Export…").clicked() {
+                    if ui.button("Export to share…").clicked() {
                         ui.close_menu();
-                        if let (Some(text), Some(path)) = (shared.profiles.text(&p.id), rfd::FileDialog::new().set_file_name(format!("{}.ini", p.name)).save_file()) {
-                            match std::fs::write(&path, text) {
-                                Ok(()) => shared.toast(format!("Exported to {}.", path.display()), true),
-                                Err(e) => shared.toast(format!("Couldn't export: {e}"), false),
-                            }
-                        }
+                        let text = shared.profiles.text(&p.id);
+                        super::bindings::export_dialog(shared, &p.name, text.as_deref());
                     }
                     ui.separator();
                     if ui.add(theme::danger("Delete")).clicked() {
