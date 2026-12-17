@@ -46,11 +46,13 @@ pub fn all() -> &'static [ActionInfo] {
     static ALL: OnceLock<Vec<ActionInfo>> = OnceLock::new();
     ALL.get_or_init(|| {
         // index	name	label	category	context	purpose	source
-        let mut labels: BTreeMap<String, (String, Category, String, String, bool)> = BTreeMap::new();
+        // By table index: a row written as ID_<hex> still belongs to the action once it has a name.
+        let mut labels: BTreeMap<u16, (String, Category, String, String, bool)> = BTreeMap::new();
         for line in LABELS.lines().skip(1) {
             let f: Vec<&str> = line.split('\t').collect();
+            let Some(index) = f.first().and_then(|i| u16::from_str_radix(i.trim_start_matches("0x"), 16).ok()) else { continue };
             if f.len() >= 6 && !f[1].is_empty() {
-                labels.insert(f[1].to_ascii_uppercase(), (f[2].to_string(), category(f[3]), f[4].to_string(), f[5].to_string(), f.get(6).is_some_and(|s| s.trim() == "guess")));
+                labels.insert(index, (f[2].to_string(), category(f[3]), f[4].to_string(), f[5].to_string(), f.get(6).is_some_and(|s| s.trim() == "guess")));
             }
         }
         let mut out = Vec::new();
@@ -59,7 +61,7 @@ pub fn all() -> &'static [ActionInfo] {
             let Some(index) = f.first().and_then(|i| u16::from_str_radix(i.trim_start_matches("0x"), 16).ok()) else { continue };
             let named = f.get(2).is_some_and(|n| !n.trim().is_empty());
             let name = if named { f[2].trim().trim_start_matches("INPUT_").to_string() } else { format!("ID_{index:X}") };
-            let known = labels.get(&name.to_ascii_uppercase()).cloned();
+            let known = labels.get(&index).cloned();
             if !named && known.is_none() {
                 continue;
             }
@@ -70,12 +72,19 @@ pub fn all() -> &'static [ActionInfo] {
     })
 }
 
-/// An action by the name truekeys.ini uses (with or without INPUT_, any case).
+/// An action by the name truekeys.ini uses (with or without INPUT_, any case). `ID_<hex>` finds the
+/// action at that index, by its name when it has one now.
 pub fn find(name: &str) -> Option<&'static ActionInfo> {
     static BY_NAME: OnceLock<BTreeMap<String, usize>> = OnceLock::new();
+    static BY_INDEX: OnceLock<BTreeMap<u16, usize>> = OnceLock::new();
     let map = BY_NAME.get_or_init(|| all().iter().enumerate().map(|(i, a)| (a.name.to_ascii_uppercase(), i)).collect());
     let key = name.trim().trim_start_matches("INPUT_").to_ascii_uppercase();
-    map.get(&key).map(|&i| &all()[i])
+    if let Some(&i) = map.get(&key) {
+        return Some(&all()[i]);
+    }
+    let index = key.strip_prefix("ID_").and_then(|h| u16::from_str_radix(h, 16).ok())?;
+    let by_index = BY_INDEX.get_or_init(|| all().iter().enumerate().map(|(i, a)| (a.index, i)).collect());
+    by_index.get(&index).map(|&i| &all()[i])
 }
 
 /// The readable label of an action word (`ATTACK`, `ID_2A6`), when the catalogue knows it.
@@ -108,12 +117,13 @@ mod tests {
 
     #[test]
     fn the_table_loads_and_finds_names() {
-        assert!(all().len() >= 552);
+        assert!(all().len() >= 784);
         assert_eq!(find("INPUT_JUMP").unwrap().name, "JUMP");
         assert_eq!(find("jump").unwrap().index, find("JUMP").unwrap().index);
         assert!(find("NOT_AN_ACTION").is_none());
         // Every named action and the unnamed ones the default uses have a label of their own.
         assert!(all().iter().filter(|a| a.named).all(|a| !a.purpose.is_empty()));
+        assert_eq!(find("ID_132").unwrap().name, "VEH_ARTICULATED_ARM_MOVE_UD");
         for w in ["ID_34B", "ID_132", "ID_2A6", "ID_290"] {
             assert!(find(w).is_some_and(|a| !a.label.starts_with("Unnamed action")), "{w}");
         }

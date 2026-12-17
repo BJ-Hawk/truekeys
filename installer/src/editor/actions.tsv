@@ -5,20 +5,38 @@ index	name	label	category	context	purpose	source
 0x005	OPEN_PHOTO_MODE	Photo mode	other	foot	Opens photo mode; the game binds it to the D-pad right.	gta
 0x006	LOOK_LR	Look left / right	camera	any	The camera's horizontal look axis (right stick); the mouse drives the cameras directly, and the safe's camera cable reads this to bend its tip.	repo
 0x007	LOOK_UD	Look up / down	camera	any	The camera's vertical look axis (right stick); the mouse drives the cameras directly.	repo
+0x008	LOOK_UP_ONLY	Look up	camera	any	The up half of the look stick (0 to 1).	gta
+0x009	LOOK_DOWN_ONLY	Look down	camera	any	The down half of the look stick (0 to 1).	gta
+0x00a	LOOK_LEFT_ONLY	Look left	camera	any	The left half of the look stick (0 to 1).	gta
+0x00b	LOOK_RIGHT_ONLY	Look right	camera	any	The right half of the look stick (0 to 1).	gta
+0x00c	CINEMATIC_SLOWMO	Cinematic slow motion	camera	any	Slow motion in the cinematic camera.	gta
 0x00d	RADIAL_MENU_NAV_UD	Wheel pointer up / down	menu	wheel	The radial menu's vertical pointer axis; the mouse moves it while a wheel is held.	repo
 0x00e	RADIAL_MENU_NAV_LR	Wheel pointer left / right	menu	wheel	The radial menu's horizontal pointer axis; the mouse moves it while a wheel is held.	repo
 0x00f	RADIAL_MENU_SLOT_NAV_NEXT	Wheel next in slot	menu	wheel	Steps to the next item in the hovered radial menu slot.	gta
 0x010	RADIAL_MENU_SLOT_NAV_PREV	Wheel previous in slot	menu	wheel	Steps to the previous item in the hovered radial menu slot.	gta
+0x011	RADIAL_MENU_SLOT_NAV_NEXT_ALTERNATE	Wheel next in slot (alt)	menu	wheel	A second next-item action for the hovered radial menu slot.	guess
+0x012	RADIAL_MENU_SLOT_NAV_PREV_ALTERNATE	Wheel previous in slot (alt)	menu	wheel	A second previous-item action for the hovered radial menu slot.	guess
 0x013	RADIAL_MENU_SHORTCUT_RUP	Wheel shortcut (Y)	menu	wheel	A radial menu's Y-button shortcut on the hovered slot.	guess
 0x014	RADIAL_MENU_SHORTCUT_RDOWN	Wheel shortcut (A)	menu	wheel	A radial menu's A-button shortcut on the hovered slot.	guess
 0x015	RADIAL_MENU_SHORTCUT_RLEFT	Wheel shortcut (X)	menu	wheel	A radial menu's X-button shortcut on the hovered slot.	guess
 0x016	RADIAL_MENU_SHORTCUT_RRIGHT	Wheel shortcut (B)	menu	wheel	A radial menu's B-button shortcut on the hovered slot.	guess
 0x018	SELECT_NEXT_WHEEL	Next wheel page	menu	wheel	The wheel's RB page switch; left off the native keys, which would hold it whenever right mouse aims.	ini
 0x019	SELECT_ITEM_WHEEL	Item wheel	menu	wheel	The item wheel's RB action; left off the native keys for the same reason as the next wheel page.	ini
+0x01a	QUICK_SELECT_INSPECT	Wheel inspect item	menu	wheel	Inspects the hovered item in a quick select wheel (an RDR2 wheel action; probably not used in this game).	guess
+0x01b	QUICK_SELECT_SET_FOR_SWAP	Wheel set for swap	menu	wheel	Marks the hovered weapon for quick swap (an RDR2 wheel action; probably not used in this game).	guess
+0x01c	QUICK_SHORTCUT_ABILITIES_MENU	Abilities menu shortcut	menu	wheel	Opens an abilities menu from the wheel (an RDR2 action; probably not used in this game).	guess
+0x01d	QUICK_SELECT_SECONDARY_NAV_NEXT	Wheel secondary next	menu	wheel	Steps forward in the wheel's secondary list (an RDR2 wheel action; probably not used in this game).	guess
+0x01e	QUICK_SELECT_SECONDARY_NAV_PREV	Wheel secondary previous	menu	wheel	Steps back in the wheel's secondary list (an RDR2 wheel action; probably not used in this game).	guess
+0x01f	QUICK_SELECT_TOGGLE_SHORTCUT_ITEM	Wheel shortcut item	menu	wheel	Sets or clears the hovered item as a shortcut (an RDR2 wheel action; probably not used in this game).	guess
+0x020	QUICK_SELECT_PUT_AWAY_ROD	Put away fishing rod	menu	wheel	Puts the fishing rod away from the wheel (an RDR2 wheel action; probably not used in this game).	guess
+0x021	EMOTES_FAVORITE	Favourite emote	menu	wheel	Marks an emote as a favourite in the emote wheel (an RDR2 action; probably not used in this game).	guess
+0x022	EMOTES_MANAGE	Manage emotes	menu	wheel	Opens emote management in the emote wheel (an RDR2 action; probably not used in this game).	guess
+0x023	EMOTES_SLOT_NAV_NEXT	Emote wheel next	menu	wheel	Steps to the next emote in a slot (an RDR2 action; probably not used in this game).	guess
 0x024	SELECT_NEXT_WEAPON	Next weapon	combat	foot	Equips the next weapon; truekeys taps it for weapon:next (wheel down on foot).	repo
 0x025	SELECT_PREV_WEAPON	Previous weapon	combat	foot	Equips the previous weapon; truekeys taps it for weapon:prev (wheel up on foot).	repo
 0x026	SKIP_SEQUENCE	Skip sequence	other	any	Skips a scripted sequence; the game binds it to A with the cutscene skip.	gta
 0x027	SKIP_CUTSCENE	Skip cutscene	other	menu	Skips a cutscene (held); on Space with the menu accept.	ini
+0x028	CHARACTER_WHEEL	Character wheel	action	foot	Opens the character switch wheel (GTA V).	gta
 0x029	SWITCH_CHARACTER	Switch character	action	foot	Switches to the other playable character; the game binds it to RB.	gta
 0x02a	SHOW_SWITCH_CHARACTER	Character switch view	action	foot	Shows the character switch; the game binds it to the D-pad right.	guess
 0x02c	VEHICLE_CALLOUT	Vehicle callout	vehicle	vehicle	Unclear from the name alone (a callout from or to a vehicle); the game binds it to X in vehicles.	guess
@@ -56,6 +74,7 @@ index	name	label	category	context	purpose	source
 0x04c	QUICK_SWAP_WEAPON	Quick swap weapon	combat	foot	Swaps weapons quickly; the game binds it to Y with entering vehicles (F).	guess
 0x04d	PICKUP	Pick up weapon	action	foot	Picks up a dropped weapon (LB); native F21, fired by a short E press.	ini
 0x04e	IGNITE	Ignite	action	foot	Lights something (a fuse or fire); the game binds it to Y.	guess
+0x04f	SNIPER_ZOOM	Sniper zoom (axis)	combat	aim	The scope zoom as one axis (GTA V); the scopes here read the _SECONDARY pair.	gta
 0x050	SNIPER_ZOOM_IN_ONLY	Binocular zoom in	combat	aim	The zoom-in that binoculars read; the aim wheel's zoom sends it with the scope zoom.	repo
 0x051	SNIPER_ZOOM_OUT_ONLY	Binocular zoom out	combat	aim	The zoom-out that binoculars read; the aim wheel's zoom sends it with the scope zoom.	repo
 0x052	SNIPER_ZOOM_IN_SECONDARY	Scope zoom in	combat	aim	Zooms a scope or binoculars in; native F17, pressed by the wheel up while aiming.	ini
@@ -68,9 +87,13 @@ index	name	label	category	context	purpose	source
 0x059	RELOAD	Reload	combat	foot	Reloads (the pad's X); R, which also grabs when unarmed.	ini
 0x05a	TALK	Talk	action	foot	Talks to a person (D-pad right); native F22, on E.	ini
 0x05b	DETONATE	Detonate	combat	foot	Sets off placed explosives (D-pad right); T.	ini
+0x05c	HUD_SPECIAL	HUD special	camera	any	Shows the extended HUD (GTA V).	gta
+0x05d	ARREST	Arrest	action	foot	Arrests a person (a GTA V control; probably not used in this game).	gta
 0x05f	ACCURATE_AIM	Aim down the sight	combat	aim	Aims down the sight (L3 while aiming); native F19, pressed by V or the wheel up while aiming.	ini
 0x060	SWITCH_SHOULDER	Switch shoulder	camera	aim	Moves the camera to the other shoulder; native F16, pressed by X while aiming.	ini
 0x061	ITEM_HAND_SWAP	Swap item hand	action	foot	Moves the held item to the other hand; the game binds it to the D-pad left.	guess
+0x062	IRON_SIGHT	Iron sight	combat	aim	Aims down the weapon's iron sight (an RDR2 action; ACCURATE_AIM is the one this game reads).	guess
+0x063	AIM_IN_AIR	Aim in the air	combat	foot	Points the weapon up in the air (an RDR2 action; probably not used in this game).	guess
 0x064	SWITCH_FIRING_MODE	Firing mode	combat	foot	Switches the weapon's firing mode; the game binds it to the D-pad right.	guess
 0x065	CONTEXT	Interact	action	foot	The on-foot interact prompt (D-pad right); native F22, on E.	ini
 0x066	CONTEXT_SECONDARY	Secondary interact	action	foot	A second interact prompt; the game binds it to the D-pad left.	guess
@@ -99,16 +122,25 @@ index	name	label	category	context	purpose	source
 0x07d	PLAYER_TASKLOG	Task log	menu	foot	Opens the task log; the game binds it to the View button.	guess
 0x07e	OPEN_EMOTE_WHEEL	Emote wheel	action	foot	Opens the emote wheel; the game binds it to RB.	gta
 0x07f	EMOTE_GROUP_LINK	Emote group link	action	foot	Joins a group emote; the game binds it to LB.	gta
+0x080	EMOTE_GROUP_LINK_HORSE	Emote group link (horse)	action	foot	Joins a group emote on horseback (an RDR2 action; probably not used in this game).	guess
 0x081	REVEAL_HUD	Reveal HUD	camera	foot	Shows the hidden HUD; Z, with the radar.	ini
 0x082	SELECT_RADAR_MODE	Minimap	camera	foot	A tap shows the minimap (D-pad down); Z.	ini
 0x083	MAINTAIN_RADAR_MODE	Nearby locations	camera	foot	Held, the radar shows nearby locations (D-pad down hold); Z.	ini
+0x084	SIMPLE_RADAR	Simple radar	camera	foot	A simplified radar mode (an RDR2 action).	guess
+0x085	EXPAND_RADAR	Expand radar	camera	foot	Shows the larger radar (GTA V).	gta
 0x086	REGULAR_RADAR	Regular radar	camera	foot	A radar mode; the game binds it to the View button.	guess
 0x087	TOGGLE_HAND_HOLD	Hold hands	action	foot	Takes or lets go of a companion's hand; the game binds it to RT.	guess
 0x088	SURRENDER	Surrender	action	foot	Raises the hands; the game binds it to RB.	gta
+0x089	STOP_LEADING_ANIMAL	Stop leading animal	action	foot	Lets go of a led animal (an RDR2 action; probably not used in this game).	guess
 0x08a	CINEMATIC_CAM	Cinematic camera	camera	any	Switches to the cinematic camera; the game binds it to the Menu button.	gta
 0x08b	CINEMATIC_CAM_EXIT	Leave cinematic camera	camera	any	Leaves the cinematic camera; the game binds it to LB and the D-pad down.	gta
 0x08c	CINEMATIC_CAM_HOLD	Cinematic camera (hold)	camera	any	The cinematic camera while held; the game binds it to R3.	gta
 0x08d	CINEMATIC_CAM_CHANGE_SHOT	Change cinematic shot	camera	any	Changes the cinematic camera's shot; the game binds it to R3.	gta
+0x08e	CINEMATIC_CAM_UD	Cinematic camera (up / down)	camera	any	Moves the cinematic camera up or down.	guess
+0x08f	CINEMATIC_CAM_UP_ONLY	Cinematic camera up	camera	any	The up half of the cinematic camera's up / down axis.	guess
+0x090	CINEMATIC_CAM_DOWN_ONLY	Cinematic camera down	camera	any	The down half of the cinematic camera's up / down axis.	guess
+0x091	CINEMATIC_CAM_LR	Cinematic camera (left / right)	camera	any	Moves the cinematic camera left or right.	guess
+0x092	ANIMAL_PLAY_DEAD	Play dead (animal)	action	foot	Plays dead as an animal (an RDR2 Online action; probably not used in this game).	guess
 0x093	CONTEXT_A	Prompt (A)	action	foot	A prompt that asks for the pad's A; Space.	gta
 0x094	CONTEXT_B	Prompt (B)	action	foot	A prompt that asks for the pad's B; LCtrl.	gta
 0x095	CONTEXT_X	Prompt (X)	action	foot	A prompt that asks for the pad's X; R.	gta
@@ -122,6 +154,8 @@ index	name	label	category	context	purpose	source
 0x09d	VEH_MOVE_DOWN_ONLY	Vehicle stick down	vehicle	vehicle	The down half of the vehicle stick (lean back); in @LEAN_BACK.	ini
 0x09e	VEH_MOVE_LEFT_ONLY	Vehicle stick left	vehicle	vehicle	The left half of the vehicle stick; A through @STEER_LEFT.	ini
 0x09f	VEH_MOVE_RIGHT_ONLY	Vehicle stick right	vehicle	vehicle	The right half of the vehicle stick; D through @STEER_RIGHT.	ini
+0x0a0	VEH_GUN_LR	Vehicle gun (left / right)	combat	vehicle	Turns a vehicle's mounted gun left or right (GTA V).	gta
+0x0a1	VEH_GUN_UD	Vehicle gun (up / down)	combat	vehicle	Turns a vehicle's mounted gun up or down (GTA V).	gta
 0x0a2	VEH_AIM	Vehicle aim	combat	vehicle	Aims from a vehicle; right click.	ini
 0x0a3	VEH_ATTACK	Vehicle attack	combat	vehicle	Fires from a vehicle; left click.	ini
 0x0a4	VEH_RELOAD	Vehicle reload	combat	vehicle	Reloads in a vehicle; R.	ini
@@ -135,6 +169,8 @@ index	name	label	category	context	purpose	source
 0x0ac	VEH_AUTODRIVE_TOGGLE	Autodrive	vehicle	vehicle	Switches automatic driving on or off; the game binds it to B in vehicles (X here).	guess
 0x0ad	VEH_NEXT_RADIO	Next station (unused)	vehicle	vehicle	Never read on the supported build; the radio menu's wheel and Period step stations instead.	repo
 0x0ae	VEH_PREV_RADIO	Previous station (unused)	vehicle	vehicle	Never read on the supported build; the radio menu's wheel and Comma step stations instead.	repo
+0x0af	VEH_NEXT_RADIO_TRACK	Next radio track	vehicle	vehicle	Skips to the next track on the radio (GTA V); the radio menu has its own track skip.	gta
+0x0b0	VEH_PREV_RADIO_TRACK	Previous radio track	vehicle	vehicle	Goes back a track on the radio (GTA V).	gta
 0x0b1	VEH_HORN	Horn	vehicle	vehicle	Sounds the horn; G.	ini
 0x0b2	VEH_FLY_THROTTLE_UP	Aircraft throttle up	vehicle	air	Raises a helicopter's or plane's throttle; W.	ini
 0x0b3	VEH_FLY_THROTTLE_DOWN	Aircraft throttle down	vehicle	air	Lowers a helicopter's or plane's throttle; S.	ini
@@ -146,6 +182,7 @@ index	name	label	category	context	purpose	source
 0x0b9	VEH_PLANE_YAW_RIGHT	Plane yaw right	vehicle	air	A plane's rudder right; D.	ini
 0x0ba	VEH_PASSENGER_AIM	Passenger aim	combat	vehicle	Aims as a passenger; right click.	ini
 0x0bb	VEH_PASSENGER_ATTACK	Passenger fire	combat	vehicle	Fires as a passenger; left click.	ini
+0x0bc	VEH_STUNT_UD	Stunt plane smoke / stunt	vehicle	air	GTA V's stunt control in vehicles (up / down axis); probably not used in this game.	gta
 0x0bd	VEH_SELECT_NEXT_WEAPON	Next vehicle weapon	combat	vehicle	Selects the next weapon in a vehicle; wheel down.	ini
 0x0be	VEH_SELECT_PREV_WEAPON	Previous vehicle weapon	combat	vehicle	Selects the previous weapon in a vehicle; wheel up.	ini
 0x0bf	VEH_ROOF	Convertible roof	vehicle	car	Raises or lowers a convertible's roof; the game binds it to the D-pad right.	gta
@@ -156,6 +193,7 @@ index	name	label	category	context	purpose	source
 0x0c4	VEH_TRANSITION	Vehicle transition	vehicle	vehicle	A vehicle transition prompt; the game binds it to X.	guess
 0x0c5	VEH_TOGGLE_EXTERIOR	Toggle exterior	vehicle	vehicle	Switches something on the vehicle's exterior; the game binds it to the D-pad left.	guess
 0x0c6	VEH_DROP_PROJECTILE	Drop projectile	combat	vehicle	Drops a projectile from the vehicle; the game binds it to A.	guess
+0x0c7	VEH_MOUSE_CONTROL_OVERRIDE	Vehicle mouse steering	vehicle	vehicle	GTA V PC: steer the vehicle with the mouse while held; probably unused on this console build.	gta
 0x0c8	VEH_QUICK_ABILITY_TAP	Vehicle ability (tap)	vehicle	vehicle	A vehicle's quick ability, tapped; on G with the horn (one pad button).	ini
 0x0c9	VEH_QUICK_ABILITY_HOLD	Vehicle ability (hold)	vehicle	vehicle	A vehicle's quick ability, held; on G with the horn.	ini
 0x0ca	VEH_QUICK_ABILITY_HOLD_DELAYED	Vehicle ability (long hold)	vehicle	vehicle	A vehicle's quick ability after a longer hold; on G with the horn.	ini
@@ -190,7 +228,22 @@ index	name	label	category	context	purpose	source
 0x0eb	VEH_FLY_SELECT_TARGET_LEFT	Target left	combat	air	Moves the aircraft's target lock to the left; Num7.	ini
 0x0ec	VEH_FLY_SELECT_TARGET_RIGHT	Target right	combat	air	Moves the aircraft's target lock to the right; Num9.	ini
 0x0ed	VEH_FLY_VERTICAL_FLIGHT_MODE	Vertical flight mode	vehicle	air	Switches a VTOL aircraft between hover and flight; E.	ini
+0x0ee	VEH_FLY_ATTACK_CAMERA	Aircraft attack camera	camera	air	Switches to an aircraft's weapon camera (GTA V).	gta
+0x0ef	VEH_FLY_MOUSE_CONTROL_OVERRIDE	Aircraft mouse steering	vehicle	air	GTA V PC: fly with the mouse while held; probably unused on this console build.	gta
+0x0f0	VEH_SUB_MOUSE_CONTROL_OVERRIDE	Submarine mouse steering	vehicle	boat	GTA V PC: steer a submarine with the mouse while held; probably unused on this console build.	gta
 0x0f2	VEH_HELI_STRAFE	Helicopter strafe	vehicle	air	A helicopter strafe action; the game binds it to A.	guess
+0x0f3	VEH_SUB_TURN_LR	Submarine turn (left / right)	vehicle	boat	A submarine's turn axis (GTA V).	gta
+0x0f4	VEH_SUB_TURN_LEFT_ONLY	Submarine turn left	vehicle	boat	The left half of a submarine's turn (GTA V).	gta
+0x0f5	VEH_SUB_TURN_RIGHT_ONLY	Submarine turn right	vehicle	boat	The right half of a submarine's turn (GTA V).	gta
+0x0f6	VEH_SUB_PITCH_UD	Submarine pitch (up / down)	vehicle	boat	A submarine's pitch axis (GTA V).	gta
+0x0f7	VEH_SUB_PITCH_UP_ONLY	Submarine pitch up	vehicle	boat	The up half of a submarine's pitch (GTA V).	gta
+0x0f8	VEH_SUB_PITCH_DOWN_ONLY	Submarine pitch down	vehicle	boat	The down half of a submarine's pitch (GTA V).	gta
+0x0f9	VEH_SUB_THROTTLE_UP	Submarine throttle up	vehicle	boat	A submarine's throttle (GTA V).	gta
+0x0fa	VEH_SUB_THROTTLE_DOWN	Submarine throttle down	vehicle	boat	A submarine's reverse (GTA V).	gta
+0x0fb	VEH_SUB_ASCEND	Submarine ascend	vehicle	boat	Makes a submarine rise (GTA V).	gta
+0x0fc	VEH_SUB_DESCEND	Submarine descend	vehicle	boat	Makes a submarine dive (GTA V).	gta
+0x0fd	VEH_SUB_TURN_HARD_LEFT	Submarine hard left	vehicle	boat	Turns a submarine hard left (GTA V).	gta
+0x0fe	VEH_SUB_TURN_HARD_RIGHT	Submarine hard right	vehicle	boat	Turns a submarine hard right (GTA V).	gta
 0x0ff	VEH_PUSHBIKE_PEDAL	Pedal	vehicle	bicycle	Pedals; W (the game maps only one of the two pedal actions, by control scheme).	ini
 0x100	VEH_PUSHBIKE_PEDAL_ALT	Pedal (alt)	vehicle	bicycle	The other pedal action; W (the game maps only one of the two).	ini
 0x101	VEH_PUSHBIKE_SPRINT	Bicycle sprint	vehicle	bicycle	Pedals harder.	gta
@@ -199,6 +252,17 @@ index	name	label	category	context	purpose	source
 0x104	VEH_PUSHBIKE_REAR_BRAKE	Rear brake	vehicle	bicycle	The bicycle's rear brake; Q (the game reads it; no visible effect seen yet).	ini
 0x105	VEH_PUSHBIKE_BELL	Bicycle bell	vehicle	bicycle	Rings the bell; H.	ini
 0x106	VEH_PUSHBIKE_JUMP	Bicycle jump	vehicle	bicycle	Hops the bicycle; Space.	ini
+0x107	VEH_DRAFT_MOVE_UD	Wagon reins (up / down)	vehicle	vehicle	Drives a horse-drawn wagon forward or back (an RDR2 action; probably not used in this game).	guess
+0x108	VEH_DRAFT_TURN_LR	Wagon steer (left / right)	vehicle	vehicle	Steers a horse-drawn wagon (an RDR2 action; probably not used in this game).	guess
+0x109	VEH_DRAFT_MOVE_UP_ONLY	Wagon forward	vehicle	vehicle	The forward half of a wagon's reins (an RDR2 action; probably not used in this game).	guess
+0x10a	VEH_DRAFT_MOVE_DOWN_ONLY	Wagon back	vehicle	vehicle	The back half of a wagon's reins (an RDR2 action; probably not used in this game).	guess
+0x10b	VEH_DRAFT_TURN_LEFT_ONLY	Wagon steer left	vehicle	vehicle	The left half of a wagon's steering (an RDR2 action; probably not used in this game).	guess
+0x10c	VEH_DRAFT_TURN_RIGHT_ONLY	Wagon steer right	vehicle	vehicle	The right half of a wagon's steering (an RDR2 action; probably not used in this game).	guess
+0x10d	VEH_DRAFT_ACCELERATE	Wagon speed up	vehicle	vehicle	Urges a wagon's horses on (an RDR2 action; probably not used in this game).	guess
+0x10e	VEH_DRAFT_BRAKE	Wagon brake	vehicle	vehicle	Brakes a wagon (an RDR2 action; probably not used in this game).	guess
+0x10f	VEH_DRAFT_AIM	Wagon aim	combat	vehicle	Aims from a wagon (an RDR2 action; probably not used in this game).	guess
+0x110	VEH_DRAFT_ATTACK	Wagon fire	combat	vehicle	Fires from a wagon (an RDR2 action; probably not used in this game).	guess
+0x111	VEH_DRAFT_SWITCH_DRIVERS	Wagon switch driver	vehicle	vehicle	Swaps the wagon's driver (an RDR2 action; probably not used in this game).	guess
 0x112	VEH_BOAT_TURN_LR	Boat steer (left / right)	vehicle	boat	A boat's steering axis; A / D.	ini
 0x113	VEH_BOAT_TURN_LEFT_ONLY	Boat steer left	vehicle	boat	The left half of a boat's steering; A.	ini
 0x114	VEH_BOAT_TURN_RIGHT_ONLY	Boat steer right	vehicle	boat	The right half of a boat's steering; D.	ini
@@ -225,11 +289,13 @@ index	name	label	category	context	purpose	source
 0x129	VEH_CAR_BOOST	Car boost	vehicle	car	A car's boost; B.	ini
 0x12a	VEH_DRIVE_ASSIST	Drive assist	vehicle	car	Switches a driving assist; the game binds it to the D-pad left.	guess
 0x12b	VEH_COUNTER_JACKING	Counter carjack	vehicle	car	Fights off someone pulling the player out of the car; the game binds it to X.	guess
+0x12c	VEH_HANDCART_ACCELERATE	Handcart pump	vehicle	vehicle	Pumps a railway handcart forward (an RDR2 action; probably not used in this game).	guess
+0x12d	VEH_HANDCART_BRAKE	Handcart brake	vehicle	vehicle	Brakes a railway handcart (an RDR2 action; probably not used in this game).	guess
 0x12e	VEH_WHEELCHAIR_ACCELERATE	Wheelchair push	vehicle	car	Pushes a wheelchair forward (the game counts it as a car); the game binds it to A.	guess
 0x12f	VEH_WHEELCHAIR_HANDBRAKE	Wheelchair brake	vehicle	car	Brakes a wheelchair; the game binds it to X.	guess
 0x130	VEH_ARTICULATED_ARM_STICK	Claw arm control	vehicle	car	An action of the claw / articulated arm vehicle; the game binds it to X.	guess
 0x131	VEH_ARTICULATED_ARM_ATTACHMENT	Claw grab	vehicle	car	Grabs or releases with the claw / articulated arm; left click.	ini
-0x132	ID_132	Claw arm up / down	vehicle	car	Unnamed action next to VEH_ARTICULATED_ARM_*; the claw arm reads it with VEH_MOVE_UD from the left stick's up / down; Num8 / Num5 in [car].	ini
+0x132	VEH_ARTICULATED_ARM_MOVE_UD	Claw arm up / down	vehicle	car	Moves the claw / articulated arm up or down (read with VEH_MOVE_UD from the left stick); Num8 / Num5 in [car].	ini
 0x133	MELEE_STRAFE	Melee lock-on	combat	foot	Locks on to an opponent in a fight (LT); right click.	ini
 0x134	MELEE_ATTACK_HOLD_ON	Melee attack (hold)	combat	foot	The held melee attack; left click and R.	ini
 0x135	MELEE_ATTACK	Melee attack	combat	foot	Punches or hits; left click, and R (doors, armed hits).	ini
@@ -249,6 +315,15 @@ index	name	label	category	context	purpose	source
 0x143	MELEE_GRAPPLE_ATTACK_LIGHT	Light hit while holding	combat	foot	A light hit on the person being held; left click.	ini
 0x144	MELEE_GRAPPLE_ATTACK_HEAVY	Heavy hit while holding	combat	foot	A heavy hit on the person being held; left click.	ini
 0x145	MELEE_GRAPPLE_TURN	Turn grabbed person	combat	foot	Turns the person being held; the game binds it to B.	guess
+0x146	MELEE_GRAPPLE_MOVE_UP	Move grabbed person forward	combat	foot	Moves a held person forward (an RDR2 grapple action).	guess
+0x147	MELEE_GRAPPLE_MOVE_DOWN	Move grabbed person back	combat	foot	Moves a held person back (an RDR2 grapple action).	guess
+0x148	MELEE_GRAPPLE_MOVE_LEFT	Move grabbed person left	combat	foot	Moves a held person left (an RDR2 grapple action).	guess
+0x149	MELEE_GRAPPLE_MOVE_RIGHT	Move grabbed person right	combat	foot	Moves a held person right (an RDR2 grapple action).	guess
+0x14a	MELEE_STANCE_LEFT	Melee stance left	combat	foot	Shifts the fighting stance left (an RDR2 melee action).	guess
+0x14b	MELEE_STANCE_RIGHT	Melee stance right	combat	foot	Shifts the fighting stance right (an RDR2 melee action).	guess
+0x14c	MELEE_STANCE_UD	Melee stance (up / down)	combat	foot	The fighting stance's up / down axis (an RDR2 melee action).	guess
+0x14d	MELEE_STANCE_UP	Melee stance up	combat	foot	Shifts the fighting stance up (an RDR2 melee action).	guess
+0x14e	MELEE_STANCE_DOWN	Melee stance down	combat	foot	Shifts the fighting stance down (an RDR2 melee action).	guess
 0x14f	PARACHUTE_DEPLOY	Open parachute	move	parachute	Opens the parachute; the game binds it to A.	gta
 0x150	PARACHUTE_DETACH	Cut parachute	move	parachute	Cuts away the parachute; F.	ini
 0x151	PARACHUTE_TURN_LR	Parachute turn (left / right)	move	parachute	The parachute's turn axis; A / D through @LS_*.	ini
@@ -260,6 +335,7 @@ index	name	label	category	context	purpose	source
 0x157	PARACHUTE_BRAKE_LEFT	Parachute brake left	move	parachute	Pulls the left brake line; the game binds it to RB.	gta
 0x158	PARACHUTE_BRAKE_RIGHT	Parachute brake right	move	parachute	Pulls the right brake line; the game binds it to Y.	gta
 0x159	PARACHUTE_SMOKE	Parachute smoke	move	parachute	Lets out the parachute's smoke trail; the game binds it to A.	gta
+0x15a	PARACHUTE_PRECISION_LANDING	Precision landing	move	parachute	Slows the parachute for a precise landing (GTA V).	gta
 0x15b	PARACHUTE_TOGGLE_HOLSTER	Parachute holster	combat	parachute	Puts the weapon away or draws it under the parachute; the game binds it to LB.	guess
 0x15c	PARACHUTE_ATTACK	Parachute attack	combat	parachute	Fires while under the parachute; the game binds it to RB.	guess
 0x15f	LOCKPICK_LEFT_LR	Lockpick left stick (left / right)	minigame	minigame	The left stick's left / right in the lockpick minigames (slim jim, hotwire); A / D.	ini
@@ -274,6 +350,17 @@ index	name	label	category	context	purpose	source
 0x168	STUNT_JUMP_AUTO_START	Start stunt jump	other	vehicle	Starts a stunt jump attempt; the game binds it to X.	guess
 0x169	STUNT_JUMP_CANCEL_CINEMATIC_CAMERA	Skip stunt jump camera	camera	vehicle	Leaves the slow-motion camera of a stunt jump; the game binds it to R3.	gta
 0x16a	MAP	Map	menu	foot	Opens the world map; M.	ini
+0x16c	SELECT_WEAPON_UNARMED	Select unarmed	combat	foot	GTA V PC's weapon slot key; in the action table, but the console control set has no control for it, so truekeys equips slots directly.	repo
+0x16d	SELECT_WEAPON_MELEE	Select melee weapon	combat	foot	GTA V PC's weapon slot key; in the action table, but the console control set has no control for it, so truekeys equips slots directly.	repo
+0x16e	SELECT_WEAPON_HANDGUN	Select handgun	combat	foot	GTA V PC's weapon slot key; in the action table, but the console control set has no control for it, so truekeys equips slots directly.	repo
+0x16f	SELECT_WEAPON_SHOTGUN	Select shotgun	combat	foot	GTA V PC's weapon slot key; in the action table, but the console control set has no control for it, so truekeys equips slots directly.	repo
+0x170	SELECT_WEAPON_SMG	Select SMG	combat	foot	GTA V PC's weapon slot key; in the action table, but the console control set has no control for it, so truekeys equips slots directly.	repo
+0x171	SELECT_WEAPON_AUTO_RIFLE	Select rifle	combat	foot	GTA V PC's weapon slot key; in the action table, but the console control set has no control for it, so truekeys equips slots directly.	repo
+0x172	SELECT_WEAPON_SNIPER	Select sniper rifle	combat	foot	GTA V PC's weapon slot key; in the action table, but the console control set has no control for it, so truekeys equips slots directly.	repo
+0x173	SELECT_WEAPON_HEAVY	Select heavy weapon	combat	foot	GTA V PC's weapon slot key; in the action table, but the console control set has no control for it, so truekeys equips slots directly.	repo
+0x174	SELECT_WEAPON_SPECIAL	Select special weapon	combat	foot	GTA V PC's weapon slot key; in the action table, but the console control set has no control for it, so truekeys equips slots directly.	repo
+0x175	SAVE_REPLAY_CLIP	Save replay clip	other	any	GTA V PC: saves a replay clip; probably unused on this console build.	gta
+0x176	SPECIAL_ABILITY_PC	Special ability (PC)	combat	foot	GTA V PC's one-key special ability; probably unused on this console build, where focus mode is SPECIAL_ABILITY.	gta
 0x177	CELLPHONE_CANCEL	Phone back	menu	phone	Goes back in the phone; in @BACK.	gta
 0x178	SHOP_MENU_LEFT	Shop menu left	menu	menu	Left in shop menus (car shops); A, natively.	ini
 0x179	SHOP_MENU_RIGHT	Shop menu right	menu	menu	Right in shop menus (car shops); D, natively.	ini
@@ -289,7 +376,12 @@ index	name	label	category	context	purpose	source
 0x183	FRONTEND_RRIGHT	Menu B button	menu	menu	The pad's B in menus (back); LCtrl.	ini
 0x184	FRONTEND_AXIS_X	Menu stick (left / right)	menu	menu	The menus' left stick, left / right; not on a native key (both halves would need one source list), sent through @LS_*.	ini
 0x185	FRONTEND_AXIS_Y	Menu stick (up / down)	menu	menu	The menus' left stick, up / down; sent through @LS_*.	ini
+0x186	FRONTEND_SCROLL_AXIS_X	Menu scroll (left / right)	menu	menu	The menus' horizontal scroll axis.	gta
+0x187	FRONTEND_SCROLL_AXIS_Y	Menu scroll (up / down)	menu	menu	The menus' vertical scroll axis.	gta
+0x188	FRONTEND_RIGHT_AXIS_X	Menu right stick (left / right)	menu	menu	The menus' right stick, left / right.	gta
+0x189	FRONTEND_RIGHT_AXIS_Y	Menu right stick (up / down)	menu	menu	The menus' right stick, up / down.	gta
 0x18a	FRONTEND_PAUSE	Pause	menu	any	Opens the pause menu; Esc (and P).	ini
+0x18b	FRONTEND_PAUSE_ALTERNATE	Pause (alt)	menu	any	A second pause action (GTA V PC's Esc pause); probably unused on this console build.	gta
 0x18c	FRONTEND_ACCEPT	Accept	menu	menu	Accepts in menus and in-world screens (ATM, shops, pickers); Space.	ini
 0x18d	FRONTEND_CANCEL	Back	menu	menu	Goes back in menus; LCtrl (Esc, Backspace and right click are aliases).	ini
 0x18e	FRONTEND_X	Menu option (X)	menu	menu	A menu's X option (on the map: add a marker); R.	ini
@@ -304,6 +396,8 @@ index	name	label	category	context	purpose	source
 0x197	FRONTEND_SOCIAL_CLUB	Social Club	menu	menu	Opens the Social Club page; the game binds it to the View button (M here).	gta
 0x198	FRONTEND_SOCIAL_CLUB_SECONDARY	Social Club (alt)	menu	menu	The second Social Club action; the game binds it to RB.	gta
 0x199	FRONTEND_DELETE	Delete	menu	menu	Deletes the selected entry (save slot, marker); Delete.	ini
+0x19a	FRONTEND_ENDSCREEN_ACCEPT	End screen continue	menu	menu	Continues past a mission end screen.	gta
+0x19b	FRONTEND_ENDSCREEN_EXPAND	End screen details	menu	menu	Expands a mission end screen's details.	gta
 0x19c	FRONTEND_SELECT	Menu select	menu	menu	The View button in menus; M.	gta
 0x19d	FRONTEND_PHOTO_MODE	Photo mode (menu)	menu	menu	Opens photo mode from a menu; the game binds it to X.	guess
 0x19e	FRONTEND_NAV_UP	Menu up	menu	menu	The menus' left stick up; W, natively.	ini
@@ -314,6 +408,9 @@ index	name	label	category	context	purpose	source
 0x1a3	FRONTEND_MAP_NAV_DOWN	Map step down	menu	map	Steps down on the map (D-pad down); the down arrow.	gta
 0x1a4	FRONTEND_MAP_NAV_LEFT	Map step left	menu	map	Steps left on the map (D-pad left); the left arrow.	gta
 0x1a5	FRONTEND_MAP_NAV_RIGHT	Map step right	menu	map	Steps right on the map (D-pad right); the right arrow.	gta
+0x1a6	FRONTEND_MAP_ZOOM	Map zoom	menu	map	The map's zoom axis; the mouse wheel zooms the map instead, about the pointer.	repo
+0x1a7	FRONTEND_MAP_ROTATE_UD	Map tilt	menu	map	Tilts the map view up or down.	guess
+0x1a8	FRONTEND_MAP_ROTATE_LR	Map rotate	menu	map	Rotates the map view left or right.	guess
 0x1a9	GAME_MENU_ACCEPT	Game menu accept	menu	menu	Accepts in the game's own menus and screens (ATM included); Space.	ini
 0x1aa	GAME_MENU_CANCEL	Game menu back	menu	menu	Goes back in the game's own menus; LCtrl.	ini
 0x1ab	GAME_MENU_OPTION	Game menu option (X)	menu	menu	A game menu's X option; R.	ini
@@ -326,14 +423,22 @@ index	name	label	category	context	purpose	source
 0x1b2	GAME_MENU_TAB_RIGHT	Game menu next tab	menu	menu	Next tab (RB) in game menus; E.	ini
 0x1b3	GAME_MENU_TAB_LEFT_SECONDARY	Game menu previous page	menu	menu	The second tab row's previous (LT); PageUp.	gta
 0x1b4	GAME_MENU_TAB_RIGHT_SECONDARY	Game menu next page	menu	menu	The second tab row's next (RT); PageDown.	gta
+0x1b5	GAME_MENU_SCROLL_FORWARD	Game menu scroll forward	menu	menu	Scrolls a game menu forward.	guess
+0x1b6	GAME_MENU_SCROLL_BACKWARD	Game menu scroll back	menu	menu	Scrolls a game menu back.	guess
 0x1b7	GAME_MENU_STICK_UP	Game menu stick up	menu	menu	The game menus' left stick up; W, natively.	ini
 0x1b8	GAME_MENU_STICK_DOWN	Game menu stick down	menu	menu	The game menus' left stick down; S, natively.	ini
 0x1b9	GAME_MENU_STICK_LEFT	Game menu stick left	menu	menu	The game menus' left stick left; A, natively.	ini
 0x1ba	GAME_MENU_STICK_RIGHT	Game menu stick right	menu	menu	The game menus' left stick right; D, natively.	ini
+0x1bb	GAME_MENU_RIGHT_STICK_UP	Game menu right stick up	menu	menu	The game menus' right stick up.	guess
+0x1bc	GAME_MENU_RIGHT_STICK_DOWN	Game menu right stick down	menu	menu	The game menus' right stick down.	guess
+0x1bd	GAME_MENU_RIGHT_STICK_LEFT	Game menu right stick left	menu	menu	The game menus' right stick left.	guess
+0x1be	GAME_MENU_RIGHT_STICK_RIGHT	Game menu right stick right	menu	menu	The game menus' right stick right.	guess
 0x1bf	GAME_MENU_LS	Game menu L3	menu	menu	The left stick click in game menus; C.	gta
 0x1c0	GAME_MENU_RS	Game menu R3	menu	menu	The right stick click in game menus; V.	gta
+0x1c1	GAME_MENU_RIGHT_AXIS_X	Game menu right axis (left / right)	menu	menu	The game menus' right stick axis, left / right.	guess
+0x1c2	GAME_MENU_RIGHT_AXIS_Y	Game menu right axis (up / down)	menu	menu	The game menus' right stick axis, up / down; prompts treat it as the same input as the wheel's HUD_QUICK_SELECT_RIGHT_AXIS_Y.	repo
 0x1c3	GAME_MENU_LEFT_AXIS_X	Menu stick axis (left / right)	menu	foot	The game menus' left stick axis, left / right; the floorboard stash picks cash or the lockbox with it (A / D on foot).	ini
-0x1c4	ID_1C4	Menu stick axis (up / down)	menu	foot	Unnamed: GAME_MENU_LEFT_AXIS_Y; the club dance's hands read it while the right trigger is held; W / S through @LS_*.	ini
+0x1c4	GAME_MENU_LEFT_AXIS_Y	Menu stick axis (up / down)	menu	foot	The game menus' left stick axis, up / down; the club dance's hands read it while the right trigger is held; W / S through @LS_*.	ini
 0x1c5	GAME_MENU_TAB_LEFT_ALT	Game menu previous tab (alt)	menu	menu	A second previous-tab action; F13.	gta
 0x1c6	GAME_MENU_TAB_RIGHT_ALT	Game menu next tab (alt)	menu	menu	A second next-tab action; E.	gta
 0x1c7	GAME_MENU_SELECT	Game menu select	menu	menu	The View button in game menus; M.	gta
@@ -344,6 +449,55 @@ index	name	label	category	context	purpose	source
 0x1cc	QUIT	Quit	menu	foot	Quits an activity; the game binds it to B.	guess
 0x1cd	DOCUMENT_PAGE_NEXT	Document next page	menu	menu	Turns to the next page of a document; the game binds it to the D-pad left.	guess
 0x1ce	DOCUMENT_PAGE_PREV	Document previous page	menu	menu	Turns to the previous page of a document; the game binds it to the D-pad right.	guess
+0x1cf	DOCUMENT_SCROLL	Document scroll	menu	menu	Scrolls a document up or down.	guess
+0x1d0	DOCUMENT_SCROLL_UP_ONLY	Document scroll up	menu	menu	The up half of the document scroll.	guess
+0x1d1	DOCUMENT_SCROLL_DOWN_ONLY	Document scroll down	menu	menu	The down half of the document scroll.	guess
+0x1d2	PREV_WEAPON	Previous weapon (PC wheel)	combat	foot	GTA V PC's mouse-wheel previous weapon; truekeys sends SELECT_PREV_WEAPON instead.	gta
+0x1d3	NEXT_WEAPON	Next weapon (PC wheel)	combat	foot	GTA V PC's mouse-wheel next weapon; truekeys sends SELECT_NEXT_WEAPON instead.	gta
+0x1d4	SNIPER_ZOOM_IN	Sniper zoom in	combat	aim	GTA V PC's scope zoom in; this game's scopes read the _SECONDARY pair.	gta
+0x1d5	SNIPER_ZOOM_OUT	Sniper zoom out	combat	aim	GTA V PC's scope zoom out; this game's scopes read the _SECONDARY pair.	gta
+0x1d6	SNIPER_ZOOM_IN_ALTERNATE	Sniper zoom in (alt)	combat	aim	GTA V PC's second scope zoom-in key.	gta
+0x1d7	SNIPER_ZOOM_OUT_ALTERNATE	Sniper zoom out (alt)	combat	aim	GTA V PC's second scope zoom-out key.	gta
+0x1d8	REPLAY_START_STOP_RECORDING	Replay record on / off	other	any	GTA V PC Rockstar Editor: starts or stops recording; probably unused on this console build.	gta
+0x1d9	REPLAY_START_STOP_RECORDING_SECONDARY	Replay record on / off (alt)	other	any	GTA V PC Rockstar Editor: the second record key; probably unused on this console build.	gta
+0x1da	REPLAY_MARKER_DELETE	Replay delete marker	other	any	GTA V PC Rockstar Editor: deletes a marker; probably unused on this console build.	gta
+0x1db	REPLAY_CLIP_DELETE	Replay delete clip	other	any	GTA V PC Rockstar Editor: deletes a clip; probably unused on this console build.	gta
+0x1dc	REPLAY_PAUSE	Replay pause	other	any	GTA V PC Rockstar Editor: pauses playback; probably unused on this console build.	gta
+0x1dd	REPLAY_REWIND	Replay rewind	other	any	GTA V PC Rockstar Editor: rewinds; probably unused on this console build.	gta
+0x1de	REPLAY_FFWD	Replay fast forward	other	any	GTA V PC Rockstar Editor: fast forwards; probably unused on this console build.	gta
+0x1df	REPLAY_NEWMARKER	Replay new marker	other	any	GTA V PC Rockstar Editor: adds a marker; probably unused on this console build.	gta
+0x1e0	REPLAY_RECORD	Replay record	other	any	GTA V PC Rockstar Editor: records; probably unused on this console build.	gta
+0x1e1	REPLAY_SCREENSHOT	Replay screenshot	other	any	GTA V PC Rockstar Editor: takes a screenshot; probably unused on this console build.	gta
+0x1e2	REPLAY_HIDEHUD	Replay hide HUD	other	any	GTA V PC Rockstar Editor: hides the HUD; probably unused on this console build.	gta
+0x1e3	REPLAY_STARTPOINT	Replay start point	other	any	GTA V PC Rockstar Editor: sets a clip's start; probably unused on this console build.	gta
+0x1e4	REPLAY_ENDPOINT	Replay end point	other	any	GTA V PC Rockstar Editor: sets a clip's end; probably unused on this console build.	gta
+0x1e5	REPLAY_ADVANCE	Replay step forward	other	any	GTA V PC Rockstar Editor: steps forward; probably unused on this console build.	gta
+0x1e6	REPLAY_BACK	Replay step back	other	any	GTA V PC Rockstar Editor: steps back; probably unused on this console build.	gta
+0x1e7	REPLAY_TOOLS	Replay tools	other	any	GTA V PC Rockstar Editor: opens the tools; probably unused on this console build.	gta
+0x1e8	REPLAY_RESTART	Replay restart	other	any	GTA V PC Rockstar Editor: restarts playback; probably unused on this console build.	gta
+0x1e9	REPLAY_SHOWHOTKEY	Replay show hotkeys	other	any	GTA V PC Rockstar Editor: shows the hotkeys; probably unused on this console build.	gta
+0x1ea	REPLAY_CYCLEMARKERLEFT	Replay previous marker	other	any	GTA V PC Rockstar Editor: previous marker; probably unused on this console build.	gta
+0x1eb	REPLAY_CYCLEMARKERRIGHT	Replay next marker	other	any	GTA V PC Rockstar Editor: next marker; probably unused on this console build.	gta
+0x1ec	REPLAY_FOVINCREASE	Replay FOV up	other	any	GTA V PC Rockstar Editor: widens the field of view; probably unused on this console build.	gta
+0x1ed	REPLAY_FOVDECREASE	Replay FOV down	other	any	GTA V PC Rockstar Editor: narrows the field of view; probably unused on this console build.	gta
+0x1ee	REPLAY_CAMERAUP	Replay camera up	other	any	GTA V PC Rockstar Editor: moves the camera up; probably unused on this console build.	gta
+0x1ef	REPLAY_CAMERADOWN	Replay camera down	other	any	GTA V PC Rockstar Editor: moves the camera down; probably unused on this console build.	gta
+0x1f0	REPLAY_SAVE	Replay save	other	any	GTA V PC Rockstar Editor: saves; probably unused on this console build.	gta
+0x1f1	REPLAY_TOGGLETIME	Replay toggle time	other	any	GTA V PC Rockstar Editor: shows or hides the time; probably unused on this console build.	gta
+0x1f2	REPLAY_TOGGLETIPS	Replay toggle tips	other	any	GTA V PC Rockstar Editor: shows or hides tips; probably unused on this console build.	gta
+0x1f3	REPLAY_PREVIEW	Replay preview	other	any	GTA V PC Rockstar Editor: previews a clip; probably unused on this console build.	gta
+0x1f4	REPLAY_TOGGLE_TIMELINE	Replay toggle timeline	other	any	GTA V PC Rockstar Editor: shows or hides the timeline; probably unused on this console build.	gta
+0x1f5	REPLAY_TIMELINE_PICKUP_CLIP	Replay pick up clip	other	any	GTA V PC Rockstar Editor: picks up a clip on the timeline; probably unused on this console build.	gta
+0x1f6	REPLAY_TIMELINE_DUPLICATE_CLIP	Replay duplicate clip	other	any	GTA V PC Rockstar Editor: duplicates a clip; probably unused on this console build.	gta
+0x1f7	REPLAY_TIMELINE_PLACE_CLIP	Replay place clip	other	any	GTA V PC Rockstar Editor: places a clip on the timeline; probably unused on this console build.	gta
+0x1f8	REPLAY_CTRL	Replay modifier	other	any	GTA V PC Rockstar Editor: the Ctrl modifier; probably unused on this console build.	gta
+0x1f9	REPLAY_TIMELINE_SAVE	Replay save timeline	other	any	GTA V PC Rockstar Editor: saves the timeline; probably unused on this console build.	gta
+0x1fa	REPLAY_PREVIEW_AUDIO	Replay preview audio	other	any	GTA V PC Rockstar Editor: previews audio; probably unused on this console build.	gta
+0x200	VEH_DRIVE_LOOK	Vehicle free look	camera	vehicle	GTA V PC: look around freely while driving (held); probably unused on this console build.	gta
+0x201	VEH_DRIVE_LOOK2	Vehicle free look (alt)	camera	vehicle	GTA V PC: the second free look key while driving; probably unused on this console build.	gta
+0x202	VEH_SLOWMO_UD	Vehicle slow motion (axis)	vehicle	vehicle	GTA V's driving slow motion axis (a special ability); probably not used in this game.	gta
+0x203	VEH_SLOWMO_UP_ONLY	Vehicle slow motion up	vehicle	vehicle	The up half of the driving slow motion axis; probably not used in this game.	gta
+0x204	VEH_SLOWMO_DOWN_ONLY	Vehicle slow motion down	vehicle	vehicle	The down half of the driving slow motion axis; probably not used in this game.	gta
 0x205	MAP_MENU_ACCEPT	Map accept	menu	map	Accepts on the map (set destination); Space.	ini
 0x206	MAP_MENU_CANCEL	Map back	menu	map	Goes back on the map; LCtrl.	ini
 0x207	MAP_MENU_OPTION	Map add marker	menu	map	The map's X option (add a marker); R, and the middle mouse button.	ini
@@ -370,35 +524,81 @@ index	name	label	category	context	purpose	source
 0x221	INTERACT_LOCKON_TRACK_ANIMAL	Track animal	action	foot	Tracks the animal locked on to; the game binds it to B.	gta
 0x222	INTERACT_LOCKON_TARGET_INFO	Target info	action	foot	Shows information on the target locked on to; the game binds it to RB.	gta
 0x223	INTERACT_LOCKON_STUDY_BINOCULARS	Study with binoculars	action	foot	Studies the target through binoculars; the game binds it to RB.	gta
+0x224	INTERACT_WILD_ANIMAL	Interact with wild animal	action	foot	Interacts with a wild animal (an RDR2 action; probably not used in this game).	guess
 0x225	INTERACT_MIDDLE_FINGER	Middle finger	action	foot	Gives the person locked on to the finger; the game binds it to RB.	guess
 0x226	EMOTE_ACTION	Emote	action	foot	Performs the selected emote; the game binds it to LT.	gta
 0x227	EMOTE_TAUNT	Emote taunt	action	foot	A taunt emote; the game binds it to B.	gta
 0x228	EMOTE_GREET	Emote greet	action	foot	A greeting emote; the game binds it to X.	gta
 0x229	EMOTE_COMM	Emote communicate	action	foot	A communication emote; the game binds it to A.	gta
 0x22a	EMOTE_DANCE	Emote dance	action	foot	A dance emote; the game binds it to Y.	gta
+0x22b	EMOTE_TWIRL_GUN_HOLD	Twirl gun (hold)	action	foot	Twirls the revolver while held (an RDR2 emote; probably not used in this game).	guess
+0x22c	EMOTE_TWIRL_GUN_VAR_A	Twirl gun A	action	foot	A gun twirl variation (an RDR2 emote; probably not used in this game).	guess
+0x22d	EMOTE_TWIRL_GUN_VAR_B	Twirl gun B	action	foot	A gun twirl variation (an RDR2 emote; probably not used in this game).	guess
+0x22e	EMOTE_TWIRL_GUN_VAR_C	Twirl gun C	action	foot	A gun twirl variation (an RDR2 emote; probably not used in this game).	guess
+0x22f	EMOTE_TWIRL_GUN_VAR_D	Twirl gun D	action	foot	A gun twirl variation (an RDR2 emote; probably not used in this game).	guess
 0x230	QUICK_EQUIP_ITEM	Quick equip item	action	foot	Equips an item quickly; the game binds it to LB.	gta
+0x233	CURSOR_ACCEPT_DOUBLE_CLICK	Cursor double click	menu	menu	The PC mouse cursor's left double click; probably unused on this console build.	gta
+0x234	CURSOR_ACCEPT_HOLD	Cursor click hold	menu	menu	The PC mouse cursor's left button held; probably unused on this console build.	gta
+0x235	CURSOR_ACCEPT	Cursor click	menu	menu	The PC mouse cursor's left click; probably unused on this console build (truekeys clicks menus through the native accept).	gta
+0x236	CURSOR_CANCEL	Cursor right click	menu	menu	The PC mouse cursor's right click; probably unused on this console build.	gta
+0x237	CURSOR_CANCEL_DOUBLE_CLICK	Cursor right double click	menu	menu	The PC mouse cursor's right double click; probably unused on this console build.	gta
+0x238	CURSOR_CANCEL_HOLD	Cursor right hold	menu	menu	The PC mouse cursor's right button held; probably unused on this console build.	gta
+0x239	CURSOR_X	Cursor X	menu	menu	The PC mouse cursor's horizontal position; probably unused on this console build.	gta
+0x23a	CURSOR_Y	Cursor Y	menu	menu	The PC mouse cursor's vertical position; probably unused on this console build.	gta
+0x23b	CURSOR_SCROLL_UP	Cursor wheel up	menu	menu	The PC mouse wheel up for the cursor; probably unused on this console build.	gta
+0x23c	CURSOR_SCROLL_DOWN	Cursor wheel down	menu	menu	The PC mouse wheel down for the cursor; probably unused on this console build.	gta
+0x23d	CURSOR_SCROLL_CLICK	Cursor middle click	menu	menu	The PC middle mouse click for the cursor; probably unused on this console build.	gta
+0x23e	CURSOR_SCROLL_DOUBLE_CLICK	Cursor middle double click	menu	menu	The PC middle mouse double click; probably unused on this console build.	gta
+0x23f	CURSOR_SCROLL_HOLD	Cursor middle hold	menu	menu	The PC middle mouse button held; probably unused on this console build.	gta
+0x240	CURSOR_FORWARD_CLICK	Cursor forward click	menu	menu	The PC mouse forward button; probably unused on this console build.	gta
+0x241	CURSOR_FORWARD_DOUBLE_CLICK	Cursor forward double click	menu	menu	The PC mouse forward button double click; probably unused on this console build.	gta
+0x242	CURSOR_FORWARD_HOLD	Cursor forward hold	menu	menu	The PC mouse forward button held; probably unused on this console build.	gta
+0x243	CURSOR_BACKWARD_CLICK	Cursor back click	menu	menu	The PC mouse back button; probably unused on this console build.	gta
+0x244	CURSOR_BACKWARD_DOUBLE_CLICK	Cursor back double click	menu	menu	The PC mouse back button double click; probably unused on this console build.	gta
+0x245	CURSOR_BACKWARD_HOLD	Cursor back hold	menu	menu	The PC mouse back button held; probably unused on this console build.	gta
+0x246	ENTER_CHEAT_CODE	Enter cheat code	other	any	GTA V PC: opens the cheat code entry; probably unused on this console build.	gta
+0x247	MP_TEXT_CHAT_ALL	Text chat (all)	other	any	GTA Online PC: text chat to everyone; probably unused on this console build.	gta
+0x248	MP_TEXT_CHAT_TEAM	Text chat (team)	other	any	GTA Online PC: text chat to the team; probably unused on this console build.	gta
+0x249	MP_TEXT_CHAT_FRIENDS	Text chat (friends)	other	any	GTA Online PC: text chat to friends; probably unused on this console build.	gta
+0x24a	MP_TEXT_CHAT_CREW	Text chat (crew)	other	any	GTA Online PC: text chat to the crew; probably unused on this console build.	gta
+0x24b	PUSH_TO_TALK	Push to talk	other	any	GTA Online: voice chat while held; probably unused in single player.	gta
 0x24c	DROP	Drop carried	action	foot	Puts down what the player carries; the game binds it to A.	gta
 0x24d	PICKUP_CARRIABLE	Pick up / carry	action	foot	Picks up a carriable object or body; the game binds it to A.	gta
 0x24e	PICKUP_CARRIABLE2	Pick up / carry (alt)	action	foot	A second carry pickup; the game binds it to A.	gta
+0x24f	PLACE_CARRIABLE_ONTO_PARENT	Place carried item	action	foot	Puts a carried object onto something (an RDR2 action, e.g. a horse; probably not used in this game).	guess
+0x250	PICKUP_CARRIABLE_FROM_PARENT	Take carried item	action	foot	Takes a carried object off something (an RDR2 action, e.g. a horse; probably not used in this game).	guess
+0x251	MERCY_KILL	Mercy kill	combat	foot	Ends a wounded animal or person (an RDR2 action; probably not used in this game).	guess
 0x252	REVIVE	Revive	action	foot	Revives a downed person; the game binds it to A.	gta
+0x253	HOGTIE	Hogtie	combat	foot	Ties up a person (an RDR2 action; probably not used in this game).	guess
+0x254	CARRIABLE_SUICIDE	Carried suicide	other	foot	An RDR2 Online action for a hogtied player; probably not used in this game.	guess
+0x255	CARRIABLE_BREAK_FREE	Break free	action	foot	Breaks free while being carried or tied (an RDR2 action; probably not used in this game).	guess
 0x256	INTERACT_HIT_CARRIABLE	Hit carried	action	foot	Hits something being carried; the game binds it to B.	guess
 0x257	LOOT	Loot	action	foot	Loots a body or container (Y); native F22, on E.	ini
 0x258	LOOT2	Loot (2)	action	foot	A second loot action; the game binds it to Y.	gta
 0x259	LOOT3	Loot (3)	action	foot	A third loot action; the game binds it to A.	gta
+0x25b	LOOT_ALIVE_COMPONENT	Loot living animal	action	foot	Takes something from a living animal (an RDR2 action; probably not used in this game).	guess
 0x25c	FEED_INTERACT	Notification interact	menu	any	Acts on a feed notification; the game binds it to the View button.	guess
 0x25d	SHOP_BUY	Buy	menu	menu	Buys in a shop; the game binds it to Y.	gta
 0x25e	SHOP_SELL	Sell	menu	menu	Sells in a shop; the game binds it to the D-pad right.	gta
 0x25f	SHOP_SPECIAL	Shop option	menu	menu	A shop's special option; the game binds it to X.	gta
 0x260	SHOP_BOUNTY	Shop bounty	menu	menu	Pays a bounty or similar at a shop; the game binds it to B.	gta
+0x261	SHOP_INSPECT	Shop inspect	menu	menu	Inspects an item in a shop (RDR2).	gta
 0x262	SHOP_CHANGE_CURRENCY	Change currency	menu	menu	Switches the shop's currency; the game binds it to RT.	gta
 0x263	QUICK_USE_ITEM	Quick use item	action	foot	Uses an item quickly; the game binds it to the D-pad right.	gta
 0x264	QUICK_USE_ITEM_ALT	Quick use item (alt)	action	foot	A second quick-use action; the game binds it to the D-pad left.	gta
 0x265	PROMPT_PAGE_NEXT	Next prompt page	menu	foot	Shows the next page of on-screen prompts (RB); Q, moved off E.	repo
 0x266	CONSUMABLE_INFO_CARD	Item info card	menu	foot	Shows a consumable's info card; the game binds it to R3.	guess
+0x27a	MULTIPLAYER_INFO_PLAYERS	Player list	menu	any	Shows the online player list; probably unused in single player.	gta
+0x27b	MULTIPLAYER_DEAD_RESPAWN	Respawn (online)	other	any	Respawns after death online; probably unused in single player.	gta
+0x27c	MULTIPLAYER_DEAD_SWITCH_RESPAWN	Switch respawn (online)	other	any	Changes the respawn point after death online; probably unused in single player.	gta
+0x27d	MULTIPLAYER_RACE_RESPAWN	Race respawn (online)	other	vehicle	Respawns in an online race; probably unused in single player.	gta
+0x27f	MULTIPLAYER_LEADERBOARD_SCROLL_UD	Leaderboard scroll	menu	menu	Scrolls the online leaderboard; probably unused in single player.	gta
 0x280	SPORTS_ALTERNATE_ATTACK	Sports alternate action	minigame	minigame	A sports activity's alternate shot or action; the game binds it to RB.	guess
 0x281	SPORTS_DETAIL_SIGHT	Sports detail sight	minigame	minigame	A sports activity's sight view; the game binds it to the D-pad up.	guess
 0x282	SPORTS_LEFT_AXIS_X	Sports stick (left / right)	minigame	minigame	A sports activity's left stick left / right; A / D through @LS_*.	ini
 0x283	SPORTS_LEFT_AXIS_Y	Sports stick (up / down)	minigame	minigame	A sports activity's left stick up / down; W / S through @LS_*.	ini
+0x284	SPORTS_RIGHT_AXIS_X	Sports right stick (left / right)	minigame	minigame	A sports activity's right stick left / right.	guess
+0x285	SPORTS_RIGHT_AXIS_Y	Sports right stick (up / down)	minigame	minigame	A sports activity's right stick up / down.	guess
 0x286	SPORTS_DETAIL_SIGHT_ALT_POS	Sports sight next	minigame	minigame	Steps a sports sight one way; the game binds it to the D-pad right.	guess
 0x287	SPORTS_DETAIL_SIGHT_ALT_NEG	Sports sight previous	minigame	minigame	Steps a sports sight the other way; the game binds it to the D-pad left.	guess
 0x288	CATCH	Catch	action	foot	Catches something thrown; the game binds it to A.	guess
@@ -409,14 +609,17 @@ index	name	label	category	context	purpose	source
 0x28d	MINIGAME_FISHING_RELEASE_FISH	Release fish	minigame	minigame	Fishing: lets a caught fish go; the game binds it to B.	gta
 0x28e	MINIGAME_FISHING_KEEP_FISH	Keep fish	minigame	minigame	Fishing: keeps a caught fish; the game binds it to A.	gta
 0x28f	MINIGAME_FISHING_HOOK	Cast / hook	minigame	minigame	Fishing: casts and sets the hook (RT); left click.	repo
-0x290	ID_290	Fish steer (left / right)	minigame	minigame	Unnamed: MINIGAME_FISHING_LEFT_AXIS_X; the A / D "Control" prompt while a hooked fish is reeled in; through @LS_*.	ini
-0x291	ID_291	Fish steer (up / down)	minigame	minigame	Unnamed: MINIGAME_FISHING_LEFT_AXIS_Y; the fishing left stick's Y axis; W / S through @LS_*.	ini
-0x292	ID_292	Reel (horizontal)	minigame	minigame	Fishing: the reel's horizontal right-stick axis, active after the cast and during the catch; the scroll wheel drives it.	repo
-0x293	ID_293	Reel (vertical)	minigame	minigame	Fishing: the reel's vertical right-stick axis, active after the cast and during the catch; the scroll wheel drives it.	repo
-0x294	ID_294	Reel down	minigame	minigame	Fishing: the reel's vertical axis with its negative half removed (fishing.rs REEL_DOWN).	repo
+0x290	MINIGAME_FISHING_LEFT_AXIS_X	Fish steer (left / right)	minigame	minigame	Fishing: the left stick's left / right, the A / D "Control" prompt while a hooked fish is reeled in; through @LS_*.	ini
+0x291	MINIGAME_FISHING_LEFT_AXIS_Y	Fish steer (up / down)	minigame	minigame	Fishing: the left stick's up / down; W / S through @LS_*.	ini
+0x292	MINIGAME_FISHING_RIGHT_AXIS_X	Reel stick (left / right)	minigame	minigame	Fishing: the reel's horizontal right-stick axis, active after the cast and during the catch; the scroll wheel drives it.	repo
+0x293	MINIGAME_FISHING_RIGHT_AXIS_Y	Reel stick (up / down)	minigame	minigame	Fishing: the reel's vertical right-stick axis, active after the cast and during the catch; the scroll wheel drives it.	repo
+0x294	MINIGAME_FISHING_RIGHT_AXIS_DOWN_ONLY	Reel stick down	minigame	minigame	Fishing: the down half of the reel's vertical axis (fishing.rs REEL_DOWN).	repo
 0x295	MINIGAME_FISHING_LEAN_LEFT	Fishing lean left	minigame	minigame	Fishing: leans the rod left during the fight; the game binds it to LT.	repo
 0x296	MINIGAME_FISHING_LEAN_RIGHT	Fishing lean right	minigame	minigame	Fishing: leans the rod right during the fight; the game binds it to RT.	repo
 0x297	MINIGAME_FISHING_QUICK_EQUIP	Equip fishing rod	minigame	foot	Takes out the fishing rod; the game binds it to Y.	gta
+0x298	MINIGAME_FISHING_REEL_SPEED_UP	Reel speed up	minigame	minigame	Fishing: raises the reel speed (RDR2).	gta
+0x299	MINIGAME_FISHING_REEL_SPEED_DOWN	Reel speed down	minigame	minigame	Fishing: lowers the reel speed (RDR2).	gta
+0x29a	MINIGAME_FISHING_REEL_SPEED_AXIS	Reel speed (axis)	minigame	minigame	Fishing: the reel speed as one axis (RDR2).	gta
 0x29b	MINIGAME_FISHING_MANUAL_REEL_IN	Manual reel in	minigame	minigame	Fishing: reels in by hand; the game binds it to X.	gta
 0x29c	MINIGAME_FISHING_MANUAL_REEL_OUT_MODIFER	Reel out modifier	minigame	minigame	Fishing: held to let line out; the game binds it to A.	gta
 0x29d	MINIGAME_FISHING_CHANGE_LURE	Change lure	minigame	minigame	Fishing: changes the lure; the game binds it to X.	gta
@@ -425,6 +628,8 @@ index	name	label	category	context	purpose	source
 0x2a0	FEED_MESSAGE_X	Message option (X)	menu	any	A feed message's X option; R.	guess
 0x2a1	FEED_MESSAGE_Y	Message option (Y)	menu	any	A feed message's Y option; Y.	guess
 0x2a2	FEED_MESSAGE_START	Message open	menu	any	A feed message's Menu-button option; Esc.	guess
+0x2a3	PC_FREE_LOOK	Free look (PC)	camera	any	PC: look around freely while held; probably unused on this console build.	gta
+0x2a4	FRONTEND_KEYMAPPING_CANCEL	Key mapping cancel	menu	menu	PC: cancels assigning a key in the controls menu; probably unused on this console build.	gta
 0x2a5	ID_2A5	Unnamed Y action 2A5	other	foot	Unknown: in the game's binding table on the pad's Y on foot; on F22 (E) in the default.	ini
 0x2a6	ID_2A6	Unnamed A action 2A6	other	foot	Unknown: in the game's binding table on the pad's A on foot; on Space in the default.	ini
 0x2a7	ID_2A7	Unnamed X action 2A7	other	foot	Unknown: in the game's binding table on the pad's X on foot; on R in the default.	ini
@@ -445,8 +650,8 @@ index	name	label	category	context	purpose	source
 0x2b8	ID_2B8	Unnamed Y action 2B8	other	foot	Unknown: in the game's binding table on the pad's Y on foot; on F22 (E) in the default.	ini
 0x2b9	SCRIPT_LEFT_AXIS_X	Script stick (left / right)	minigame	minigame	A script activity's left stick left / right (meditation's left target); A / D through @LS_*.	repo
 0x2ba	SCRIPT_LEFT_AXIS_Y	Script stick (up / down)	minigame	minigame	A script activity's left stick up / down (meditation's left target); W / S through @LS_*.	repo
-0x2bb	ID_2BB	Script right stick (left / right)	minigame	minigame	Unnamed script right stick X (meditation's right target); the mouse moves it during meditation.	repo
-0x2bc	ID_2BC	Script right stick (up / down)	minigame	minigame	Unnamed script right stick Y (meditation's right target); the mouse moves it during meditation.	repo
+0x2bb	SCRIPT_RIGHT_AXIS_X	Script right stick (left / right)	minigame	minigame	A script activity's right stick left / right (meditation's right target); the mouse moves it during meditation.	repo
+0x2bc	SCRIPT_RIGHT_AXIS_Y	Script right stick (up / down)	minigame	minigame	A script activity's right stick up / down (meditation's right target); the mouse moves it during meditation.	repo
 0x2bd	SCRIPT_RUP	Script Y button	minigame	minigame	The pad's Y as a script activity reads it (the safe cable's reset); F22, on E.	repo
 0x2be	SCRIPT_RDOWN	Script A button	minigame	minigame	The pad's A as a script activity reads it; Space.	gta
 0x2bf	SCRIPT_RLEFT	Script X button	minigame	minigame	The pad's X as a script activity reads it; R.	gta
@@ -471,7 +676,7 @@ index	name	label	category	context	purpose	source
 0x2d2	ID_2D2	Unnamed D-pad left action 2D2	other	foot	Unknown: in the game's binding table on the D-pad left on foot; on the left arrow in the default.	ini
 0x2d3	ID_2D3	Unnamed D-pad right action 2D3	other	foot	Unknown: in the game's binding table on the D-pad right on foot; on the right arrow in the default.	ini
 0x2d4	DIVE_ASCEND	Swim up	move	foot	Swims up while under water; the game binds it to A.	guess
-0x2d5	DANCE	Dance	minigame	foot	The club dance on the right trigger; while it is held the hands follow the walk keys (ID_1C4).	ini
+0x2d5	DANCE	Dance	minigame	foot	The club dance on the right trigger; while it is held the hands follow the walk keys (GAME_MENU_LEFT_AXIS_Y).	ini
 0x2d6	DANCE_STRAFE	Dance strafe	minigame	foot	A club dance move; the game binds it to LT.	guess
 0x2d7	DANCE_LOCK_STATE	Dance lock	minigame	foot	Locks the current dance move; the game binds it to L3.	guess
 0x2d8	DANCE_TOGGLE_INTIMATE	Dance with partner	minigame	foot	Switches to dancing close with a partner; the game binds it to X.	guess
@@ -485,6 +690,8 @@ index	name	label	category	context	purpose	source
 0x2e0	MINIGAME_PUZZLE_RT	Puzzle RT	minigame	minigame	A puzzle minigame's right trigger action.	guess
 0x2e1	MINIGAME_PUZZLE_RB	Puzzle RB	minigame	minigame	A puzzle minigame's RB action.	guess
 0x2e2	MINIGAME_PUZZLE_LB	Puzzle LB	minigame	minigame	A puzzle minigame's LB action.	guess
+0x2e4	MINIGAME_TOUCH_SWIPE_UP	Swipe up	minigame	minigame	A minigame's touch-pad swipe up.	guess
+0x2e5	MINIGAME_TOUCH_SWIPE_DOWN	Swipe down	minigame	minigame	A minigame's touch-pad swipe down.	guess
 0x2e6	MINIGAME_USE_PLUNGER	Use plunger	minigame	minigame	Uses a plunger in a minigame; the game binds it to R3.	guess
 0x2e7	MINIGAME_USE_WRENCH	Use wrench	minigame	minigame	Uses a wrench in a minigame; the game binds it to RT.	guess
 0x2e8	MINIGAME_LEFT_ACTION	Minigame left action	minigame	minigame	A minigame's left-hand action; the game binds it to LT.	guess
@@ -494,6 +701,8 @@ index	name	label	category	context	purpose	source
 0x2ec	MINIGAME_ARCADE_BEAT_EM_UP_DEFEND	Beat 'em up defend	minigame	minigame	Arcade beat 'em up: blocks; the game binds it to A.	guess
 0x2ed	MINIGAME_ARCADE_HUNTER_RELOAD	Hunter reload	minigame	minigame	Arcade hunting game: reloads; the game binds it to LT.	guess
 0x2ee	MINIGAME_ARCADE_HUNTER_SHOOT	Hunter shoot	minigame	minigame	Arcade hunting game: shoots; the game binds it to RT.	guess
+0x2ef	MINIGAME_ARCADE_HUNTER_CROSSHAIR_X	Hunter crosshair (left / right)	minigame	minigame	Arcade hunting game: moves the crosshair left or right.	guess
+0x2f0	MINIGAME_ARCADE_HUNTER_CROSSHAIR_Y	Hunter crosshair (up / down)	minigame	minigame	Arcade hunting game: moves the crosshair up or down.	guess
 0x2f1	MINIGAME_ARCADE_HUNTER_WEAPON_NEXT	Hunter next weapon	minigame	minigame	Arcade hunting game: next weapon; the game binds it to RB.	guess
 0x2f2	MINIGAME_ARCADE_HUNTER_WEAPON_PREV	Hunter previous weapon	minigame	minigame	Arcade hunting game: previous weapon; the game binds it to LB.	guess
 0x2f3	MINIGAME_ARCADE_TWINSHOOTER_RELOAD	Twin shooter reload	minigame	minigame	Arcade twin-stick shooter: reloads; the game binds it to RB.	guess
@@ -507,11 +716,11 @@ index	name	label	category	context	purpose	source
 0x2fb	MINIGAME_BARBECUE_FLOURISH	Barbecue flourish	minigame	minigame	Barbecue minigame: a flourish; the game binds it to Y.	guess
 0x2fc	MINIGAME_BARBECUE_SERVE	Barbecue serve	minigame	minigame	Barbecue minigame: serves the food; the game binds it to B.	guess
 0x2fd	VEHICLE_RESET	Reset vehicle	vehicle	vehicle	Resets the vehicle (e.g. back on its wheels); the game binds it to the View button.	guess
-0x2fe	ID_2FE	Pool ball / cue (up / down)	minigame	minigame	Pool: moves the cue ball while placing it, and the point the cue hits while adjusting the cue; W / S in [pool_ball], the mouse in [pool_cue].	ini
-0x2ff	ID_2FF	Pool ball / cue (left / right)	minigame	minigame	Pool: moves the cue ball while placing it, and the point the cue hits while adjusting the cue; A / D in [pool_ball], the mouse in [pool_cue].	ini
-0x300	ID_300	Pool pull (stick)	minigame	minigame	Pool: the left stick down that pulls the cue back on a pad (its prompt shows the MINIGAME_POOL_SET_POWER key); no key sends it.	repo
-0x301	MINIGAME_POOL_SET_CUE_BALL_POSITION	Place cue ball	minigame	minigame	Pool: starts placing the cue ball (Space); W A S D then move it through ID_2FE / ID_2FF.	repo
-0x302	ID_302	Pool aim (left / right)	minigame	minigame	Unnamed: MINIGAME_POOL_ADJUST_AIM_LR, the pool cue's aim angle; A / D at 0.35 while aiming.	ini
+0x2fe	MINIGAME_POOL_REPOSITION_CUE_BALL_UD	Move cue ball (up / down)	minigame	minigame	Pool: moves the cue ball while it is placed, and the point the cue hits while the cue is adjusted; W / S in [pool_ball], the mouse in [pool_cue].	ini
+0x2ff	MINIGAME_POOL_REPOSITION_CUE_BALL_LR	Move cue ball (left / right)	minigame	minigame	Pool: moves the cue ball while it is placed, and the point the cue hits while the cue is adjusted; A / D in [pool_ball], the mouse in [pool_cue].	ini
+0x300	MINIGAME_POOL_SHOOT_UD	Pool shot stick	minigame	minigame	Pool: the stick up / down that pulls the cue back and shoots on a pad; no key sends it, its prompt shows the MINIGAME_POOL_SET_POWER key.	repo
+0x301	MINIGAME_POOL_SET_CUE_BALL_POSITION	Place cue ball	minigame	minigame	Pool: starts placing the cue ball (Space); W A S D then move it (MINIGAME_POOL_REPOSITION_CUE_BALL_UD / _LR).	repo
+0x302	MINIGAME_POOL_ADJUST_AIM_LR	Pool aim (left / right)	minigame	minigame	Pool: turns the cue's aim; A / D at 0.35 while aiming, for fine control.	ini
 0x303	MINIGAME_POOL_RESET_SPIN	Reset spin	minigame	minigame	Pool: resets the cue's spin in the shot's view; the game binds it to Y.	repo
 0x304	MINIGAME_POOL_SET_POWER	Pull cue	minigame	minigame	Pool: pulls the cue back to set the power; left click.	repo
 0x305	HUD_QUICK_SELECT_RIGHT_AXIS_X	Wheel stick (left / right)	menu	wheel	The weapon / radio wheel's right stick left / right; the mouse moves the pointer.	repo
@@ -534,7 +743,10 @@ index	name	label	category	context	purpose	source
 0x316	HUD_QUICK_SELECT_STOW_TARGET	Stow hovered item	menu	wheel	Puts the hovered item away; R.	gta
 0x317	HUD_QUICK_SELECT_TRAY_LEFT	Wheel tray left	menu	wheel	Moves the wheel's item tray left; the left arrow.	guess
 0x318	HUD_QUICK_SELECT_TRAY_RIGHT	Wheel tray right	menu	wheel	Moves the wheel's item tray right; the right arrow.	guess
-0x31b	ID_31B	List up (radio menu)	menu	radio	HUD_QUICK_SELECT_STICK_UP (the ini uses that name; data/actions.tsv has none): the radio menu's stick up, for the rail and the episode list; wheel up there.	repo
+0x319	HUD_QUICK_SELECT_STICK_LEFT	Wheel menu stick left	menu	wheel	The wheel / radio menu's stick left.	guess
+0x31a	HUD_QUICK_SELECT_STICK_RIGHT	Wheel menu stick right	menu	wheel	The wheel / radio menu's stick right.	guess
+0x31b	HUD_QUICK_SELECT_STICK_UP	Radio list up	menu	radio	The radio menu's stick up: moves the Vehicle / Radio / On Demand rail and the episode list; wheel up there.	ini
+0x31c	HUD_QUICK_SELECT_STICK_DOWN	Radio list down	menu	radio	The radio menu's stick down: moves the Vehicle / Radio / On Demand rail and the episode list; wheel down there.	ini
 0x31d	MINIGAME_ACTION	Minigame action	minigame	minigame	A minigame's main action; the game binds it to A.	guess
 0x31e	HUD_STATS_PAGE_NEXT	Next stats page	menu	menu	Shows the next stats page; the game binds it to R3 (V here).	guess
 0x31f	HUD_QUICK_SELECT_AUDIO_UP	Wheel audio up	menu	wheel	D-pad up on the wheel's audio slot; the up arrow (wheel up in the wheel).	guess
@@ -552,10 +764,16 @@ index	name	label	category	context	purpose	source
 0x32b	VEH_RADIO_ON_OFF	Radio on / off	vehicle	vehicle	Turns the vehicle radio on or off; the game binds it to the D-pad left.	guess
 0x32c	MINIGAME_ROTATE_LEFT_STICK_X	Minigame rotate (left / right)	minigame	minigame	Rotates an object in a minigame with the left stick; A / D through @LS_*.	ini
 0x32d	MINIGAME_ROTATE_LEFT_STICK_Y	Minigame rotate (up / down)	minigame	minigame	Rotates an object in a minigame with the left stick; W / S through @LS_*.	ini
+0x32e	MINIGAME_ROTATE_RIGHT_STICK_X	Rotate right stick (left / right)	minigame	minigame	Rotates an object in a minigame with the right stick, left / right.	guess
+0x32f	MINIGAME_ROTATE_RIGHT_STICK_Y	Rotate right stick (up / down)	minigame	minigame	Rotates an object in a minigame with the right stick, up / down.	guess
 0x330	POI_CARD_SWAP	Swap place card	menu	map	Swaps the shown point-of-interest card; the game binds it to X.	guess
 0x331	HUD_CARD_NEXT	Next HUD card	menu	any	Shows the next HUD info card; the game binds it to the D-pad right.	guess
 0x332	AMBIENT_INFO_INSPECT	Inspect info	action	foot	Inspects an ambient info point; the game binds it to LT.	guess
 0x333	AMBIENT_INFO_INSPECT_ZOOM	Inspect info zoom	action	foot	Zooms in on an ambient info point; the game binds it to RT.	guess
+0x334	MINIGAME_TOPDOWN_AIM_UD	Top-down aim (up / down)	minigame	minigame	Aims up or down in a top-down minigame.	guess
+0x335	MINIGAME_TOPDOWN_AIM_LR	Top-down aim (left / right)	minigame	minigame	Aims left or right in a top-down minigame.	guess
+0x336	FRONTEND_MAP_MOVE_UD	Map pan (up / down)	menu	map	Pans the world map up or down; not on a native key (both halves would need one source list), the mouse and W / S pan the map instead.	ini
+0x337	FRONTEND_MAP_MOVE_LR	Map pan (left / right)	menu	map	Pans the world map left or right; the mouse and A / D pan the map instead.	ini
 0x338	HUD_QUICK_SELECT_TOGGLE_STATS_ALT	Wheel item stats (alt)	menu	wheel	A second stats toggle in the wheel; C.	guess
 0x339	HUD_QUICK_SELECT_AUDIO_VOLUME_DECREASE	Wheel volume down	menu	wheel	Lowers the volume from the wheel's audio slot; Tab.	guess
 0x33a	HUD_QUICK_SELECT_AUDIO_VOLUME_INCREASE	Wheel volume up	menu	wheel	Raises the volume from the wheel's audio slot; right click.	guess
@@ -576,6 +794,7 @@ index	name	label	category	context	purpose	source
 0x349	LOCKPICK_SINGLE_STICK_UD	Lock tool (up / down)	minigame	minigame	A one-ring lock tool's stick, up / down; the mouse sets it.	repo
 0x34a	INTERACT_LOCKON_STUDY_BINOCULARS_ALT	Study with binoculars (alt)	action	foot	A second binocular study action; the game binds it to LB.	gta
 0x34b	ID_34B	Weapon wheel hold	combat	foot	An unnamed LB action next to OPEN_WHEEL_MENU on Tab; the wheel may need it held to stay open.	ini
+0x34c	MINIGAME_SHAVE	Shave	minigame	minigame	The shaving minigame's action (an RDR2 action; probably not used in this game).	guess
 0x34d	ROBBERY_INSPECT	Inspect (robbery)	action	foot	Inspects something during a robbery; the game binds it to Y.	guess
 0x34e	ROBBERY_INSPECT_EXIT	Stop inspecting (robbery)	action	foot	Leaves the robbery inspect view; the game binds it to B.	guess
 0x34f	HUD_QUICK_SELECT_AUDIO_TRACK_SKIP	Skip track	menu	radio	Skips to the next track from the radio menu or wheel; E there.	repo

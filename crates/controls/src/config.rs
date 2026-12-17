@@ -489,8 +489,27 @@ fn parse_target(word: &str, groups: &[(String, Vec<Target>)], out: &mut Vec<Targ
     if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
         return Err(alloc::format!("bad action name {word}"));
     }
-    out.push(Target { what: What::Action(name.to_ascii_uppercase(), None, value), tap, short, hold, window, toggle: false });
+    out.push(Target { what: What::Action(canonical_action(name), None, value), tap, short, hold, window, toggle: false });
     Ok(())
+}
+
+/// The game's action table (index, name hash, INPUT_ name where known).
+const ACTION_TABLE: &str = include_str!("../../../data/actions.tsv");
+
+/// An action name as the code compares it, upper case: `ID_<hex>` (an action by its index) becomes
+/// the action's name when data/actions.tsv has one, so `ID_132` and `VEH_ARTICULATED_ARM_MOVE_UD`
+/// are the same action everywhere (files written before the name was known keep working).
+pub fn canonical_action(name: &str) -> String {
+    let up = name.trim_start_matches("INPUT_").to_ascii_uppercase();
+    let Some(index) = up.strip_prefix("ID_").and_then(|h| usize::from_str_radix(h, 16).ok()) else { return up };
+    ACTION_TABLE
+        .lines()
+        .find_map(|line| {
+            let mut f = line.split('\t');
+            let i = usize::from_str_radix(f.next()?.trim_start_matches("0x"), 16).ok()?;
+            (i == index).then(|| f.nth(1).map(str::trim).and_then(|n| n.strip_prefix("INPUT_")).filter(|n| !n.is_empty()).map(String::from))?
+        })
+        .unwrap_or(up)
 }
 
 fn words(s: &str) -> impl Iterator<Item = &str> {
@@ -589,7 +608,12 @@ impl Config {
                     "native" => match key_code(lhs) {
                         Some(code) => {
                             for w in rhs.split(|c: char| c.is_whitespace() || c == ',').filter(|w| !w.is_empty()) {
-                                cfg.keybind.push((w.trim_start_matches("INPUT_").to_uppercase(), code));
+                                // `ACTION-` / `ACTION+`: one half of an axis; the name is still canonical.
+                                let (bare, half) = match w.strip_suffix('-').or_else(|| w.strip_suffix('+')) {
+                                    Some(b) => (b, &w[b.len()..]),
+                                    None => (w, ""),
+                                };
+                                cfg.keybind.push((alloc::format!("{}{half}", canonical_action(bare)), code));
                             }
                             Ok(())
                         }
@@ -1468,11 +1492,23 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
             for key in ["W", "A", "S", "D"] {
                 let t = c.lookup(&chain, key_code(key).unwrap()).expect("bound");
                 assert_eq!(t.len(), 2, "{key}");
-                for ball in ["ID_2FE", "ID_2FF"] {
+                for ball in ["MINIGAME_POOL_REPOSITION_CUE_BALL_UD", "MINIGAME_POOL_REPOSITION_CUE_BALL_LR"] {
                     assert!(t.iter().any(|t| matches!(&t.what, What::Action(n, _, v) if n == ball && *v != 0.0)), "{key}: {ball}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn unnamed_and_named_spellings_are_one_action() {
+        assert_eq!(canonical_action("ID_132"), "VEH_ARTICULATED_ARM_MOVE_UD");
+        assert_eq!(canonical_action("id_2fe"), "MINIGAME_POOL_REPOSITION_CUE_BALL_UD");
+        assert_eq!(canonical_action("INPUT_jump"), "JUMP");
+        assert_eq!(canonical_action("ID_34B"), "ID_34B"); // still unnamed
+        let (a, _) = Config::parse("[native]\nNum8 = ID_132-\n[car]\nNum5 = ID_132\n");
+        assert_eq!(a.keybind, [(String::from("VEH_ARTICULATED_ARM_MOVE_UD-"), key_code("Num8").unwrap())]);
+        let t = a.lookup(&a.chain("car", false), key_code("Num5").unwrap()).unwrap();
+        assert!(matches!(&t[0].what, What::Action(n, _, _) if n == "VEH_ARTICULATED_ARM_MOVE_UD"));
     }
 
     #[test]
