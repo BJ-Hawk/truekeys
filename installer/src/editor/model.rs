@@ -43,6 +43,7 @@ pub const GROUPS: [&str; 3] = ["On foot", "Vehicles", "Menus"];
 pub static STATES: &[State] = &[
     st("foot", "On foot", "On foot", &["foot"], &["foot"], Some("The base layer for aiming and parachuting too."), false),
     st("aim", "Aiming", "On foot", &["aim", "foot"], &["foot"], Some("While the aim key (right mouse) is held on foot. Keys not set here act as on foot."), false),
+    st("melee", "No gun in hand", "On foot", &["melee", "foot"], &["foot"], Some("On foot while no firearm is in hand (unarmed, a melee weapon, a throwable): left click punches or swings. With a gun out it only shoots. Keys not set here act as on foot."), false),
     st("wheel", "Weapon wheel", "On foot", &["wheel"], &["wheel"], Some("While the weapon wheel key is held."), false),
     st("parachute", "Parachute", "On foot", &["foot"], &["parachute"], Some("Movement comes from the on-foot section; the parachute actions are native keys."), false),
     st("lockpick", "Lockpicking", "On foot", &["foot"], &["lockpick"], Some("Minigames: W A S D is the left stick and the mouse the right one."), false),

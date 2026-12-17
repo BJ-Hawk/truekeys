@@ -546,6 +546,9 @@ mod game {
         /// pool.rs: the cue ball is being placed; the shot's view; "adjust cue" in it and the mouse
         /// as its stick; the last tick; since when the reads are watched.
         pool_ball: bool,
+        /// weapons.rs: the right hand's item and whether it is a firearm; [melee] is in front.
+        hand: Option<((u64, u64), bool)>,
+        melee: bool,
         pool_shot: bool,
         pool_cue: bool,
         pool_stick: crate::pool::Cue,
@@ -2134,6 +2137,30 @@ mod game {
             k.pool_stick = Default::default();
             k.log.line(if pool_cue { "POOL adjusting the cue: the mouse moves the point it hits ([pool_cue])" } else { "POOL no longer adjusting the cue" });
         }
+        // A firearm in the right hand (weapons.rs): read every tick on foot, so holstering and the
+        // game's own equips count. An item not among the carried weapons yet reads them again.
+        let mut gun = false;
+        if k.weapons_ok && state == "foot" && base != 0 {
+            match crate::weapons::in_hand(base) {
+                Some(Some(g)) => {
+                    if k.hand.map(|h| h.0) != Some(g) {
+                        let mut f = k.slots.firearm(g);
+                        if f.is_none() && now.saturating_sub(k.slots.synced_ms) >= 250 {
+                            if let Some(l) = k.slots.sync(base, now) {
+                                k.log.line(&l);
+                            }
+                            f = k.slots.firearm(g);
+                        }
+                        if let Some(f) = f {
+                            k.hand = Some((g, f));
+                        }
+                    }
+                    gun = k.hand.is_some_and(|h| h.0 == g && h.1);
+                }
+                Some(None) => k.hand = None,
+                None => gun = k.hand.is_some_and(|h| h.1),
+            }
+        }
         if pool_shot != k.pool_shot {
             k.pool_shot = pool_shot;
             k.log.line(if pool_shot { "POOL shot: the mouse doesn't turn the camera" } else { "POOL shot over: the mouse turns the camera" });
@@ -2329,6 +2356,18 @@ mod game {
                     layers.push(n.clone());
                 }
             }
+        }
+        // [melee]: on foot while no firearm is in hand (unarmed, a melee weapon, a throwable), behind
+        // every other layer. Its left button adds the punches to the native one (which keeps
+        // pressing); with a gun out the native left button only shoots. Not while the wheel or the
+        // phone has the mouse.
+        let melee = state == "foot" && !gun && !wheel_key && !phone_here && k.cfg.has_section("melee");
+        if melee != k.melee {
+            k.melee = melee;
+            k.log.line(if melee { "MELEE no firearm in hand: [melee] in front (left click punches / swings)" } else { "MELEE firearm in hand: left click only shoots" });
+        }
+        if melee {
+            layers.insert(0, String::from("melee"));
         }
         // The world map, the lockpick minigames and the cue ball have sections of their own, as layers.
         for (on, n) in [(on_map, "map"), (lockpick, "minigame"), (pool_ball, "pool_ball"), (pool_cue, "pool_cue")] {
@@ -2629,7 +2668,8 @@ mod game {
         // Nor while the weapon wheel is open (and a moment after its key is let go): its clicks
         // pick items, they don't also shoot or aim behind it.
         let wheel_open = wheel_key || now.saturating_sub(k.wheel_key_ms) < 300;
-        let layer_binds = |c: u16| layers.iter().any(|n| k.cfg.binds_in(n, c)) || (wheel_open && k.cfg.binds_in("wheel", c));
+        // [melee] only adds to the native left button (its other actions: photos, minigames, the gym).
+        let layer_binds = |c: u16| layers.iter().any(|n| n != "melee" && k.cfg.binds_in(n, c)) || (wheel_open && k.cfg.binds_in("wheel", c));
         // The open pressure meter at zero: a held button that natively presses a pressure action is
         // let go for the game (a real release), and pressed again when the meter comes back up. The
         // same at the bottom of a rep (the meter came down and turns back up), briefly: the way up
@@ -3836,6 +3876,8 @@ mod game {
                 zoom_after: 0,
                 radio_was: false,
                 pool_ball: false,
+                hand: None,
+                melee: false,
                 pool_shot: false,
                 pool_cue: false,
                 pool_stick: Default::default(),

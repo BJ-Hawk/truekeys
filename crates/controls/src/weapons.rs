@@ -99,6 +99,13 @@ impl Loadout {
     }
 }
 
+/// The item in the player's right hand now: Some(None) while the hand is empty (unarmed), None
+/// when the equipped-weapons component can't be read. Read straight from the component (as
+/// [`equip`] checks it), so holstering and the game's own equips count too.
+pub fn in_hand(base: usize) -> Option<Option<(u64, u64)>> {
+    Loadout::read(base).map(|l| l.0[0])
+}
+
 /// The slots: items per key 2..=9 (index 0 = key 2), the key in hand (1 unarmed) and each key's
 /// cursor.
 pub struct Slots {
@@ -320,6 +327,11 @@ impl Slots {
             }
         }
         Some(l)
+    }
+
+    /// Whether the item `guid` is a firearm (None: not among the carried weapons read so far).
+    pub fn firearm(&self, guid: (u64, u64)) -> Option<bool> {
+        self.buckets.iter().flatten().find(|i| i.guid == guid).map(|i| i.firearm)
     }
 
     /// Takes an equip the game did by itself (the wheel, a pickup), so the keys and the wheel go on

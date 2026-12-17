@@ -1470,6 +1470,23 @@ WheelUp = SNIPER_ZOOM_IN_SECONDARY
     }
 
     #[test]
+    fn left_click_punches_only_without_a_gun() {
+        // The native left button only shoots / draws; [melee] (no firearm in hand) adds the punches
+        // to it, aiming or not. With a gun out nothing else is on left click, so it never melees.
+        let (c, _) = Config::parse(include_str!("../../../config/truekeys.ini"));
+        let m1 = key_code("Mouse1").unwrap();
+        let native: Vec<&str> = c.keybind.iter().filter(|(_, kc)| *kc == m1).map(|(n, _)| n.as_str()).collect();
+        assert!(native.contains(&"ATTACK") && !native.iter().any(|n| n.starts_with("MELEE_ATTACK") || n.starts_with("MELEE_GRAPPLE_ATTACK")), "{native:?}");
+        for aim in [false, true] {
+            assert!(c.lookup(&c.chain("foot", aim), m1).is_none());
+            let t = c.lookup(&c.with_layer(c.chain("foot", aim), "melee"), m1).expect("[melee] left click");
+            for a in ["MELEE_ATTACK", "MELEE_ATTACK_HOLD_ON", "MELEE_GRAPPLE_ATTACK"] {
+                assert!(t.iter().any(|t| matches!(&t.what, What::Action(n, _, _) if n == a)), "{a}");
+            }
+        }
+    }
+
+    #[test]
     fn adjusting_the_cue_does_not_turn_the_shot() {
         // [pool_cue] in front: WASD are named there with nothing to send, aiming (A / D) or not.
         let (c, notes) = Config::parse(include_str!("../../../config/truekeys.ini"));
