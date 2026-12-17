@@ -477,6 +477,14 @@ impl eframe::App for App {
     #[cfg(debug_assertions)]
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         let Some((_, frame)) = &self.snapshot else { return };
+        // TRUEKEYS_SNAPSHOT_HOVER=x,y: the pointer rests there (no button).
+        if let Ok(v) = std::env::var("TRUEKEYS_SNAPSHOT_HOVER") {
+            let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+            if let ([x, y], 10..) = (&n[..], *frame) {
+                raw.events.push(egui::Event::PointerMoved(egui::pos2(*x, *y)));
+            }
+            return;
+        }
         let Some(v) = std::env::var("TRUEKEYS_SNAPSHOT_DRAG").ok() else { return };
         let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         let [x1, y1, x2, y2] = n[..] else { return };

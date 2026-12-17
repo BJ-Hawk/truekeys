@@ -636,18 +636,39 @@ pub fn describe_section(model: &Model, words: &[String], state: Option<&State>) 
     (prettify(&act), cat)
 }
 
-/// The game actions behind one part of a binding, and how the key reaches them.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Bound {
-    /// How: "" (on the key itself), "Short press", "Hold", "Tap 0-650 ms", ... plus the hidden key
-    /// or the group it goes through.
-    pub how: String,
-    /// Action names (as the catalogue spells them), in file order.
-    pub actions: Vec<String>,
-    /// A hidden key's other actions (the controller button's generated block).
-    pub also: Vec<String>,
-    /// What a non-action word does (a layer, a weapon step, a stick): truekeys' own words.
-    pub notes: Vec<String>,
+/// Where a row's action is written, which decides how it is removed or moved.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RowSrc {
+    /// The key's own [native] line.
+    Native,
+    /// Words of the key's line in `section` (several when the same action comes by two timings).
+    Line { section: String, inherited: bool, words: Vec<String> },
+    /// A hidden key's [native] line, which the key's line presses (`key:F22`).
+    Hidden { key: String },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RowKind {
+    /// One game action (catalogue name).
+    Action(String),
+    /// A `@group`: its readable name and the game actions in it.
+    Group { word: String, label: String, members: Vec<String> },
+    /// The controller button's other actions on a [native] key (read only, shown folded).
+    Also(Vec<String>),
+    /// A truekeys word that is not a game action (a layer, a weapon step, another key).
+    Note(String),
+    /// `Key =`: nothing here, the parent sections aren't asked.
+    Blocked,
+}
+
+/// One thing a key does in a state: a row of the key panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub kind: RowKind,
+    pub src: RowSrc,
+    /// When it fires: "", "short press (0-80 ms)", "hold", "tap or hold" ...
+    pub when: String,
+    pub cat: Category,
 }
 
 /// "short(0-80):key:F21" -> "short press (0-80 ms)".
@@ -677,103 +698,124 @@ fn timing_of(word: &str) -> String {
     parts.join(", ")
 }
 
+/// What a truekeys word that is not a game action does.
 fn note_of(word: &str) -> Option<String> {
     let w = strip_timing(word);
     if let Some(l) = w.strip_prefix("layer:") {
-        return Some(format!("truekeys layer [{l}] in front"));
+        return Some(format!("{} keys in front (truekeys layer [{l}])", prettify(l)));
     }
     if let Some(p) = w.strip_prefix("weapon:") {
         return Some(match p {
-            "next" => "truekeys: next weapon".to_string(),
-            "prev" => "truekeys: previous weapon".to_string(),
-            n => format!("truekeys: weapon slot {n}"),
+            "next" => "Next weapon".to_string(),
+            "prev" => "Previous weapon".to_string(),
+            n => format!("Weapon slot {n}"),
         });
     }
     if let Some(p) = w.strip_prefix("pad:") {
         return Some(format!("Controller input {p}"));
     }
     if let Some(l) = w.strip_prefix("level:") {
-        return Some(format!("truekeys: pressure level {l}"));
+        return Some(format!("Pressure level {l}"));
     }
     None
 }
 
-/// Every game action `c` sends, grouped by how the key reaches it: through a hidden key's [native]
-/// line, a `@group`, or directly; timing prefixes say when.
-pub fn bound_actions(model: &Model, c: &Control) -> Vec<Bound> {
-    // (when, via, actions, also, notes)
-    type Part = (String, String, Vec<String>, Vec<String>, Vec<String>);
-    let mut parts: Vec<Part> = Vec::new();
-    let mut push = |when: String, via: String, actions: Vec<String>, also: Vec<String>, notes: Vec<String>| {
-        match parts.iter_mut().find(|p| p.0 == when && p.1 == via) {
-            Some(p) => {
-                for a in actions {
-                    if !p.2.contains(&a) {
-                        p.2.push(a);
-                    }
-                }
-                for a in also {
-                    if !p.3.contains(&a) && !p.2.contains(&a) {
-                        p.3.push(a);
-                    }
-                }
-                p.4.extend(notes);
+/// Everything a key does in a state, one row per game action (a @group and the controller button's
+/// other actions as one row each), in file order, the state's own lines first.
+pub fn key_rows(model: &Model, slot: &Slot) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::new();
+    let cat_of = |a: &str| super::actions::find(a).map_or_else(|| category_of_word(a), |i| i.cat);
+    // The same action by the same route twice (a short press and a hold of F22): one row.
+    fn push(out: &mut Vec<Row>, r: Row) {
+        if let Some(o) = out.iter_mut().find(|o| o.kind == r.kind && std::mem::discriminant(&o.src) == std::mem::discriminant(&r.src) && same_route(&o.src, &r.src)) {
+            if !r.when.is_empty() && !o.when.split(" or ").any(|w| w == r.when) {
+                o.when = if o.when.is_empty() { r.when } else { format!("{} or {}", o.when, r.when) };
             }
-            None => parts.push((when, via, actions, also, notes)),
+            if let (RowSrc::Line { words: a, .. }, RowSrc::Line { words: b, .. }) = (&mut o.src, r.src) {
+                a.extend(b);
+            }
+            return;
         }
-    };
-    if c.src == Src::Native {
-        push(String::new(), String::new(), c.words.iter().filter_map(|w| action_of(w)).collect(), Vec::new(), Vec::new());
-    } else {
+        out.push(r);
+    }
+    fn same_route(a: &RowSrc, b: &RowSrc) -> bool {
+        match (a, b) {
+            (RowSrc::Line { section: x, .. }, RowSrc::Line { section: y, .. }) => x == y,
+            (RowSrc::Hidden { key: x }, RowSrc::Hidden { key: y }) => x == y,
+            _ => true,
+        }
+    }
+    for c in &slot.controls {
+        if c.blocked {
+            let section = c.section.clone().unwrap_or_default();
+            out.push(Row { kind: RowKind::Blocked, src: RowSrc::Line { section, inherited: c.inherited, words: Vec::new() }, when: String::new(), cat: Category::Other });
+            continue;
+        }
+        if c.src == Src::Native {
+            let acts: Vec<String> = c.words.iter().filter_map(|w| action_of(w)).collect();
+            if c.generated {
+                if let Some(first) = acts.first() {
+                    let cat = cat_of(first);
+                    match out.iter_mut().find(|r| matches!(r.kind, RowKind::Also(_)) && r.src == RowSrc::Native) {
+                        Some(Row { kind: RowKind::Also(v), .. }) => v.extend(acts),
+                        _ => out.push(Row { kind: RowKind::Also(acts), src: RowSrc::Native, when: String::new(), cat }),
+                    }
+                }
+                continue;
+            }
+            for a in acts {
+                let cat = cat_of(&a);
+                push(&mut out, Row { kind: RowKind::Action(a), src: RowSrc::Native, when: String::new(), cat });
+            }
+            continue;
+        }
+        let section = c.section.clone().unwrap_or_default();
+        let line = |w: &String| RowSrc::Line { section: section.clone(), inherited: c.inherited, words: vec![w.clone()] };
         for w in &c.words {
             let when = timing_of(w);
             let bare = strip_timing(w);
             if let Some(k) = alias_target(w) {
+                if !is_internal_key(&k) {
+                    push(&mut out, Row { kind: RowKind::Note(format!("Acts as {}", key_label(&k))), src: line(w), when, cat: Category::Other });
+                    continue;
+                }
                 let lines: Vec<&NativeBind> = model.native.iter().filter(|n| n.key == k).collect();
-                let main: Vec<String> = lines.iter().filter(|n| !n.generated).flat_map(|n| n.words.iter().filter_map(|w| action_of(w))).collect();
+                let mut any = false;
+                for n in lines.iter().filter(|n| !n.generated) {
+                    for a in n.words.iter().filter_map(|w| action_of(w)) {
+                        any = true;
+                        let cat = cat_of(&a);
+                        push(&mut out, Row { kind: RowKind::Action(a), src: RowSrc::Hidden { key: k.clone() }, when: when.clone(), cat });
+                    }
+                }
                 let also: Vec<String> = lines.iter().filter(|n| n.generated).flat_map(|n| n.words.iter().filter_map(|w| action_of(w))).collect();
-                let via = if is_internal_key(&k) { format!("hidden key {}", key_label(&k)) } else { format!("acts as {}", key_label(&k)) };
-                let notes = if !main.is_empty() || !also.is_empty() {
-                    Vec::new()
-                } else if k == "F15" {
-                    // crates/controls/src/lib.rs: the D-pad-left-only hidden mappings go to F15.
-                    vec!["The game's own D-pad left mappings that have no action name (the radio menu). truekeys puts them on F15.".to_string()]
-                } else {
-                    vec![format!("{} has no [native] line", key_label(&k))]
-                };
-                push(when, via, main, also, notes);
-            } else if let Some(g) = bare.strip_prefix('@') {
-                let acts: Vec<String> = model.expand_words(&[bare.to_string()]).iter().filter_map(|w| action_of(w)).collect();
-                let via = group_label(bare).map_or_else(|| format!("group @{g}"), |(l, _)| format!("group @{} ({l})", g.to_ascii_uppercase()));
-                push(when, via, acts, Vec::new(), Vec::new());
+                if let Some(first) = also.first() {
+                    any = true;
+                    let cat = cat_of(first);
+                    push(&mut out, Row { kind: RowKind::Also(also), src: RowSrc::Hidden { key: k.clone() }, when: when.clone(), cat });
+                }
+                if !any {
+                    let text = if k == "F15" {
+                        // crates/controls/src/lib.rs: the D-pad-left-only hidden mappings go to F15.
+                        "Radio menu: the game's D-pad left mappings that have no action name".to_string()
+                    } else {
+                        format!("Presses {}, which does nothing", key_label(&k))
+                    };
+                    push(&mut out, Row { kind: RowKind::Note(text), src: line(w), when, cat: Category::Vehicle });
+                }
+            } else if bare.starts_with('@') {
+                let members: Vec<String> = model.expand_words(&[bare.to_string()]).iter().filter_map(|w| action_of(w)).collect();
+                let (label, cat) = group_label(bare).map_or_else(|| (bare.to_string(), Category::Other), |(l, c)| (l.to_string(), c));
+                push(&mut out, Row { kind: RowKind::Group { word: bare.to_ascii_uppercase(), label, members }, src: line(w), when, cat });
             } else if let Some(a) = action_of(w) {
-                push(when, String::new(), vec![a], Vec::new(), Vec::new());
+                let cat = cat_of(&a);
+                push(&mut out, Row { kind: RowKind::Action(a), src: line(w), when, cat });
             } else if let Some(n) = note_of(w) {
-                push(when, String::new(), Vec::new(), Vec::new(), vec![n]);
+                push(&mut out, Row { kind: RowKind::Note(n), src: line(w), when, cat: Category::Other });
             }
         }
     }
-    // The same actions by two timings ("short press" and "hold" of one hidden key): one entry.
-    let mut out: Vec<(Vec<String>, String, Bound)> = Vec::new();
-    for (when, via, actions, also, notes) in parts {
-        match out.iter_mut().find(|(_, v, b)| *v == via && b.actions == actions && b.also == also && b.notes == notes) {
-            Some((whens, _, _)) => whens.push(when),
-            None => out.push((vec![when], via, Bound { how: String::new(), actions, also, notes })),
-        }
-    }
-    out.into_iter()
-        .map(|(whens, via, mut b)| {
-            let when = whens.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" or ");
-            b.how = match (when.is_empty(), via.is_empty()) {
-                (true, _) => via,
-                (false, true) => when,
-                (false, false) => format!("{when} · {via}"),
-            };
-            let mut ch = b.how.chars();
-            b.how = ch.next().map(|f| f.to_uppercase().chain(ch).collect()).unwrap_or_default();
-            b
-        })
-        .collect()
+    out
 }
 
 /// What every key does in `state`.
@@ -1088,14 +1130,16 @@ mod tests {
         assert_eq!(label(&menu, "Space"), "Menu accept");
         // the F-keys the plug-in uses itself are internal, never on the board
         assert!(foot.keys.get("F22").is_some_and(|s| s.controls.iter().any(|c| c.label == "Context")));
-        // what E really sends: F21's action on a short press, F22's on a short press and a hold
-        let e = foot.keys["E"].controls.iter().find(|c| c.src == Src::Section).unwrap();
-        let b = bound_actions(&m, e);
-        assert_eq!(b[0].how, "Short press (0-80 ms) · hidden key F21");
-        assert_eq!(b[0].actions, ["PICKUP"]);
-        assert_eq!(b[1].how, "Short press (115-195 ms) or hold · hidden key F22");
-        assert!(b[1].actions.contains(&"LOOT".to_string()) && !b[1].also.is_empty());
-        assert_eq!(b.len(), 2);
+        // what E really sends: one row per game action, with how it gets there
+        let rows = key_rows(&m, &foot.keys["E"]);
+        let pick = rows.iter().find(|r| r.kind == RowKind::Action("PICKUP".into())).unwrap();
+        assert_eq!((pick.when.as_str(), &pick.src), ("short press (0-80 ms)", &RowSrc::Hidden { key: "F21".into() }));
+        let loot = rows.iter().find(|r| r.kind == RowKind::Action("LOOT".into())).unwrap();
+        assert_eq!(loot.when, "short press (115-195 ms) or hold");
+        assert_eq!(rows.iter().filter(|r| r.kind == RowKind::Action("LOOT".into())).count(), 1);
+        assert!(rows.iter().any(|r| matches!(r.kind, RowKind::Also(_))));
+        let w = key_rows(&m, &foot.keys["W"]);
+        assert!(matches!(&w[0].kind, RowKind::Group { word, .. } if word == "@LS_UP"));
     }
 
     #[test]

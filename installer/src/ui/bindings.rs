@@ -13,7 +13,7 @@ use super::{theme, Shared};
 use crate::editor::doc::{self, Doc};
 use crate::editor::keys::{self, key_label};
 use crate::editor::labels::Category;
-use crate::editor::model::{self, Control, Model, Src, State, View, WarnKind, Warning, STATES};
+use crate::editor::model::{self, Model, State, View, WarnKind, Warning, STATES};
 use crate::editor::ops::AddTo;
 use crate::editor::{actions, layout, ops, presets};
 
@@ -134,8 +134,8 @@ enum Drawer {
 /// Waiting for a key press.
 #[derive(Clone)]
 enum Capture {
-    /// The new key for one function of `from`.
-    Control { control: Control, from: String },
+    /// The new key for one thing `from` does (a row of the key panel).
+    Row { row: model::Row, from: String },
     /// Everything `from` does here moves to the new key.
     WholeKey { from: String },
 }
@@ -153,6 +153,10 @@ pub struct BindingsTab {
     capture: Option<Capture>,
     /// Modifiers held during a capture with no other key yet (a modifier alone is the key).
     capture_mods: egui::Modifiers,
+    /// Rows of the key panel shown opened (a group's or the controller button's actions).
+    expanded: std::collections::BTreeSet<String>,
+    /// The key panel row under the pointer (last frame): only it shows its buttons.
+    hover_row: Option<String>,
     /// Key being dragged on the board, and its picture following the pointer.
     drag: Option<String>,
     ghost: Option<Ghost>,
@@ -183,6 +187,8 @@ impl BindingsTab {
             drawer_open: true,
             capture: None,
             capture_mods: egui::Modifiers::NONE,
+            expanded: Default::default(),
+            hover_row: None,
             drag: None,
             ghost: None,
             picker: None,
@@ -941,75 +947,88 @@ impl BindingsTab {
             });
         });
         ui.add_space(6.0);
-        let visible: Vec<&Control> = slot.controls.iter().collect();
-        if visible.is_empty() {
+        let rows = model::key_rows(&ed.model, &slot);
+        if rows.is_empty() {
             ui.label(theme::muted("This key does nothing here. Add an action to give it one."));
             return;
         }
-        let model = ed.model.clone();
-        for c in visible {
-            egui::Frame::new().fill(theme::RAISED).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                // Where the line is and what it is, with its buttons; the file's words on hover.
-                ui.horizontal(|ui| {
-                    let (r, p) = ui.allocate_painter(egui::vec2(4.0, 18.0), Sense::hover());
-                    p.rect_filled(r.rect, CornerRadius::same(2), cat_color(c.cat));
-                    let place = match (&c.src, &c.section) {
-                        (Src::Native, _) => "[native]".to_string(),
-                        (_, Some(s)) => format!("[{s}]"),
-                        _ => String::new(),
-                    };
-                    let head = ui.label(RichText::new(place).monospace().size(12.0).color(theme::MUTED));
-                    if !c.words.is_empty() {
-                        head.on_hover_text(RichText::new(format!("{} = {}", key, c.words.join(" "))).monospace());
-                    }
-                    for tag in tags(c) {
-                        ui.label(RichText::new(tag).size(11.5).color(theme::FAINT));
+        // One list: a row per game action, its route and timing as small tags, its own buttons.
+        egui::Frame::new().fill(theme::RAISED).corner_radius(10).inner_margin(egui::Margin::symmetric(4, 4)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let mut hovered: Option<String> = None;
+            for (i, row) in rows.iter().enumerate() {
+                if i > 0 {
+                    let y = ui.cursor().top();
+                    let x = ui.max_rect().x_range();
+                    ui.painter().hline((x.min + 12.0)..=(x.max - 12.0), y, Stroke::new(1.0_f32, theme::LINE));
+                }
+                let id = format!("{}|{}|{i}", state.id, key);
+                let open = self.expanded.contains(&id);
+                let members: Option<&Vec<String>> = match &row.kind {
+                    model::RowKind::Group { members, .. } | model::RowKind::Also(members) => Some(members),
+                    _ => None,
+                };
+                let show_buttons = self.hover_row.as_deref() == Some(id.as_str()) || self.capture.is_some();
+                let line = ui.horizontal(|ui| {
+                    ui.set_min_height(36.0);
+                    ui.add_space(8.0);
+                    let (r, p) = ui.allocate_painter(egui::vec2(3.0, 18.0), Sense::hover());
+                    p.rect_filled(r.rect, CornerRadius::same(2), cat_color(row.cat).gamma_multiply(if matches!(row.kind, model::RowKind::Also(_) | model::RowKind::Blocked) { 0.4 } else { 1.0 }));
+                    ui.add_space(6.0);
+                    row_title(ui, row);
+                    if let Some(m) = members {
+                        let t = if open { "Hide".to_string() } else { format!("{} actions", m.len()) };
+                        if ui.add(theme::ghost(RichText::new(t).size(12.0).color(theme::ACCENT))).clicked() {
+                            if open {
+                                self.expanded.remove(&id);
+                            } else {
+                                self.expanded.insert(id.clone());
+                            }
+                        }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if !c.blocked {
-                            if ui.button("Unbind").clicked() {
-                                let c2 = c.clone();
-                                let k = key.clone();
-                                ed.edit(shared, |d| ops::clear_control(d, state.id, &c2, &k));
+                        ui.add_space(6.0);
+                        let editable = !matches!(row.kind, model::RowKind::Also(_) | model::RowKind::Blocked);
+                        if editable && !show_buttons {
+                            ui.add_space(150.0); // where the buttons appear: the tags stay put
+                        }
+                        if editable && show_buttons {
+                            if ui.add(egui::Button::new(RichText::new("Remove").size(12.5))).on_hover_text(remove_hint(row)).clicked() {
+                                let (r2, k) = (row.clone(), key.clone());
+                                ed.edit(shared, |d| ops::remove_row(d, state.id, &k, &r2));
                             }
-                            if ui.button("Change key").on_hover_text("Then press the new key or mouse button").clicked() {
-                                self.capture = Some(Capture::Control { control: c.clone(), from: key.clone() });
+                            if ui.add(egui::Button::new(RichText::new("Move…").size(12.5))).on_hover_text("Then press the key or mouse button it should go to").clicked() {
+                                self.capture = Some(Capture::Row { row: row.clone(), from: key.clone() });
                                 self.capture_mods = egui::Modifiers::NONE;
                             }
                         }
+                        for t in row_tags(row).into_iter().rev() {
+                            ui.label(RichText::new(t).size(11.5).color(theme::FAINT));
+                        }
                     });
                 });
-                if c.blocked {
-                    ui.label(theme::muted("Nothing: this line stops the parent sections from answering."));
-                    return;
+                if ui.rect_contains_pointer(line.response.rect) {
+                    hovered = Some(id.clone());
+                    ui.painter().rect_filled(line.response.rect.shrink2(egui::vec2(2.0, 1.0)), CornerRadius::same(6), Color32::from_white_alpha(3));
                 }
-                // The game actions it sends, named as the action picker names them.
-                ui.spacing_mut().item_spacing.y = 1.0;
-                for b in model::bound_actions(&model, c) {
-                    ui.add_space(4.0);
-                    if !b.how.is_empty() {
-                        ui.label(RichText::new(&b.how).size(12.0).color(theme::FAINT));
+                if let (true, Some(m)) = (open, members) {
+                    ui.add_space(2.0);
+                    for a in m {
+                        ui.horizontal(|ui| {
+                            ui.add_space(32.0);
+                            action_name(ui, a, 13.0);
+                        });
+                        ui.add_space(3.0);
                     }
-                    for a in &b.actions {
-                        action_line(ui, a);
-                    }
-                    for n in &b.notes {
-                        ui.label(RichText::new(n).size(13.0).color(theme::MUTED));
-                    }
-                    if !b.also.is_empty() {
-                        egui::CollapsingHeader::new(RichText::new(format!("{} more on this key: the controller button's other actions", b.also.len())).size(12.0).color(theme::FAINT))
-                            .id_salt((c.id.as_str(), b.how.as_str()))
-                            .show(ui, |ui| {
-                                for a in &b.also {
-                                    action_line(ui, a);
-                                }
-                            });
-                    }
+                    ui.add_space(6.0);
                 }
-            });
-            ui.add_space(4.0);
-        }
+            }
+            if hovered != self.hover_row {
+                self.hover_row = hovered;
+                ui.ctx().request_repaint();
+            }
+        });
     }
 
     fn issues_panel(&mut self, ui: &mut egui::Ui) {
@@ -1080,7 +1099,7 @@ impl BindingsTab {
     fn capture_overlay(&mut self, ctx: &egui::Context, shared: &mut Shared) {
         let Some(cap) = self.capture.clone() else { return };
         let what = match &cap {
-            Capture::Control { control, from } => format!("the new key for {} (now {})", control.label, key_label(from)),
+            Capture::Row { row, from } => format!("the new key for {} (now {})", row_label(row), key_label(from)),
             Capture::WholeKey { from } => format!("the key that should do what {} does", key_label(from)),
         };
         let screen = ctx.screen_rect();
@@ -1133,7 +1152,7 @@ impl BindingsTab {
         let state = self.state.id;
         let Some(ed) = self.ed.as_mut() else { return };
         match cap {
-            Capture::Control { control, from } => ed.edit(shared, |d| ops::move_control(d, state, &control, &from, &to)),
+            Capture::Row { row, from } => ed.edit(shared, |d| ops::move_row(d, state, &from, &row, &to)),
             Capture::WholeKey { from } => ed.edit(shared, |d| ops::swap_keys(d, state, &from, &to).map(|(d, _)| (d, Vec::new()))),
         }
         self.selected = Some(to);
@@ -1292,45 +1311,73 @@ const OPTION_ROWS: &[(&str, &str, &str, &str)] = &[
     ("options", "aim_key", "Aim key", "Held on foot: the [aim] keys."),
 ];
 
-/// One game action: the catalogue's label, its name, and what truekeys knows of it on hover.
-fn action_line(ui: &mut egui::Ui, name: &str) {
+/// One game action: the catalogue's label and its name; what truekeys knows of it on hover.
+fn action_name(ui: &mut egui::Ui, name: &str, size: f32) {
     let info = actions::find(name);
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        let label = info.map_or_else(|| crate::editor::labels::prettify(name), |i| i.label.clone());
-        let r = ui.label(RichText::new(label).size(14.0).color(theme::TEXT));
-        ui.label(RichText::new(info.map_or(name, |i| i.name.as_str())).monospace().size(11.5).color(theme::FAINT));
-        if info.is_some_and(|i| i.control == actions::GameControl::None) {
-            ui.label(RichText::new("no control in this game: does nothing").size(11.5).color(theme::WARN));
-        }
-        if let Some(p) = info.map(|i| i.purpose.as_str()).filter(|p| !p.is_empty()) {
-            r.on_hover_text(p);
-        }
-    });
+    let label = info.map_or_else(|| crate::editor::labels::prettify(name), |i| i.label.clone());
+    let r = ui.label(RichText::new(label).size(size).color(theme::TEXT));
+    ui.label(RichText::new(info.map_or(name, |i| i.name.as_str())).monospace().size(11.0).color(theme::FAINT));
+    if info.is_some_and(|i| i.control == actions::GameControl::None) {
+        ui.label(RichText::new("no control in this game: does nothing").size(11.5).color(theme::WARN));
+    }
+    if let Some(p) = info.map(|i| i.purpose.as_str()).filter(|p| !p.is_empty()) {
+        r.on_hover_text(p);
+    }
 }
 
-fn tags(c: &Control) -> Vec<String> {
-    let mut t = Vec::new();
-    match c.src {
-        Src::Native => t.push("native key".to_string()),
-        Src::Section => {
-            if c.inherited {
-                t.push(format!("from [{}]", c.section.as_deref().unwrap_or("")));
-            }
+/// A row's name in plain words.
+fn row_label(row: &model::Row) -> String {
+    match &row.kind {
+        model::RowKind::Action(a) => crate::editor::labels::prettify(a),
+        model::RowKind::Group { label, .. } => label.clone(),
+        model::RowKind::Also(_) => "The controller button's other actions".into(),
+        model::RowKind::Note(n) => n.clone(),
+        model::RowKind::Blocked => "Nothing".into(),
+    }
+}
+
+fn row_title(ui: &mut egui::Ui, row: &model::Row) {
+    match &row.kind {
+        model::RowKind::Action(a) => action_name(ui, a, 14.5),
+        model::RowKind::Group { word, .. } => {
+            ui.label(RichText::new(row_label(row)).size(14.5).color(theme::TEXT));
+            ui.label(RichText::new(word).monospace().size(11.0).color(theme::FAINT)).on_hover_text("A truekeys group: one key for several game actions that mean the same direction");
+        }
+        model::RowKind::Also(_) => {
+            ui.label(RichText::new("The controller button's other actions").size(13.5).color(theme::MUTED))
+                .on_hover_text("The game had these on the same controller button; truekeys keeps them on this key so nothing is lost. Read only.");
+        }
+        model::RowKind::Note(n) => {
+            ui.label(RichText::new(n).size(14.5).color(theme::TEXT));
+        }
+        model::RowKind::Blocked => {
+            ui.label(RichText::new("Nothing here").size(14.5).color(theme::MUTED)).on_hover_text("This state's line is empty on purpose, so the parent sections don't answer for this key.");
         }
     }
-    if c.internal_alias {
-        t.push("through a hidden key".into());
-    } else if c.alias {
-        t.push("acts as another key".into());
+}
+
+/// Small tags: when it fires and how the key gets there.
+fn row_tags(row: &model::Row) -> Vec<String> {
+    let mut t = Vec::new();
+    if !row.when.is_empty() {
+        t.push(row.when.clone());
     }
-    if c.generated {
-        t.push("also".into());
-    }
-    if c.blocked {
-        t.push("unbound here on purpose".into());
+    match &row.src {
+        model::RowSrc::Native => t.push("native key".into()),
+        model::RowSrc::Hidden { key } => t.push(format!("via hidden key {key}")),
+        model::RowSrc::Line { section, inherited: true, .. } => t.push(format!("from [{section}]")),
+        model::RowSrc::Line { .. } => {}
     }
     t
+}
+
+fn remove_hint(row: &model::Row) -> String {
+    match &row.src {
+        model::RowSrc::Native => "Takes it off this key's [native] line (the game reads that at start)".into(),
+        model::RowSrc::Hidden { key } => format!("Takes it off the hidden key {key}: every key that presses {key} loses it"),
+        model::RowSrc::Line { section, inherited: true, .. } => format!("Takes it off this key in this state only; [{section}] stays as it is"),
+        model::RowSrc::Line { .. } => "Takes it off this key in this state".into(),
+    }
 }
 
 fn count_label(name: &str, n: usize) -> String {

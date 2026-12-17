@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::doc::{format_bind, Doc};
 use super::keys::{canon_key, key_eq, key_label};
 use super::labels::{class_of_word, control_by_id, prettify};
-use super::model::{action_of, primary, state, state_view, Control, Model, Src, State};
+use super::model::{action_of, alias_target, primary, state, state_view, Control, Model, Row, RowKind, RowSrc, Src, State};
 
 /// The edited document and notes for the person.
 pub type OpResult = Result<(Doc, Vec<String>), String>;
@@ -394,6 +394,106 @@ pub fn clear_control(doc: &Doc, state_id: &str, control: &Control, key: &str) ->
     set_bind(doc, own, &k, "")
 }
 
+// ---------- rows (one thing a key does) ----------
+
+/// Takes one row of the key panel off `key` in a state: an action leaves its line (the line goes when
+/// nothing is left, or stays as `Key =` where a parent would answer), a native action leaves the
+/// [native] line, an action behind a hidden key leaves that hidden key's [native] line.
+pub fn remove_row(doc: &Doc, state_id: &str, key: &str, row: &Row) -> OpResult {
+    let state = st(state_id)?;
+    let k = canon_key(key).unwrap_or_else(|| key.to_string());
+    match (&row.src, &row.kind) {
+        (_, RowKind::Also(_)) => Ok((doc.clone(), Vec::new())),
+        (RowSrc::Native, RowKind::Action(a)) => clear_native_words(doc, &k, std::slice::from_ref(a)),
+        (RowSrc::Hidden { key: hk }, RowKind::Action(a)) => {
+            let users = Model::build(doc).sections.iter().flat_map(|s| &s.binds).filter(|b| b.words.iter().any(|w| alias_target(w).is_some_and(|t| t == *hk))).count();
+            let (d, mut notes) = clear_native_words(doc, hk, std::slice::from_ref(a))?;
+            if users > 1 {
+                notes.push(format!("{} is on the hidden key {hk}, so it leaves the {users} lines that press it", prettify(a)));
+            }
+            Ok((d, notes))
+        }
+        (RowSrc::Line { section, words, .. }, _) => {
+            let own = state.sections[0];
+            let m = Model::build(doc);
+            let line_words: Vec<String> = if section == own {
+                m.section(own).and_then(|s| s.binds.iter().rev().find(|b| key_eq(&b.key, &k))).map(|b| b.words.clone()).unwrap_or_default()
+            } else {
+                state_view(&m, state).keys.get(&k).and_then(|s| s.controls.iter().find(|c| c.section.as_deref() == Some(section.as_str()))).map(|c| c.words.clone()).unwrap_or_default()
+            };
+            let keep: Vec<String> = line_words.iter().filter(|w| !words.contains(w)).cloned().collect();
+            if keep.is_empty() {
+                // Nothing left: the key does nothing here.
+                if section == own && !m.parent_binds(own, &k) {
+                    return remove_bind(doc, own, &k);
+                }
+                return set_bind(doc, own, &k, "");
+            }
+            set_bind(doc, own, &k, &keep.join(" "))
+        }
+        _ => Ok((doc.clone(), Vec::new())),
+    }
+}
+
+/// Moves one row of the key panel from `from` to `to` in a state. A section word keeps its timing;
+/// an action behind a hidden key becomes a plain action of `to` in this state.
+pub fn move_row(doc: &Doc, state_id: &str, from: &str, row: &Row, to: &str) -> OpResult {
+    let state = st(state_id)?;
+    let Some(to) = canon_key(to) else { return Ok((doc.clone(), vec![format!("\"{to}\" is not a key the game knows")])) };
+    if key_eq(from, &to) {
+        return Ok((doc.clone(), Vec::new()));
+    }
+    match (&row.src, &row.kind) {
+        (_, RowKind::Also(_) | RowKind::Blocked) => Ok((doc.clone(), Vec::new())),
+        (RowSrc::Native, RowKind::Action(a)) => {
+            let (d, notes, _) = move_native_words(doc, from, &to, std::slice::from_ref(a))?;
+            Ok((d, notes))
+        }
+        (RowSrc::Hidden { .. }, RowKind::Action(a)) => {
+            let (d, mut notes) = remove_row(doc, state_id, from, row)?;
+            let (d, n) = append_words(&d, state, &to, std::slice::from_ref(a))?;
+            notes.extend(n);
+            Ok((d, notes))
+        }
+        (RowSrc::Line { words, .. }, _) => {
+            let (d, mut notes) = remove_row(doc, state_id, from, row)?;
+            let (d, n) = append_words(&d, state, &to, words)?;
+            notes.extend(n);
+            Ok((d, notes))
+        }
+        _ => Ok((doc.clone(), Vec::new())),
+    }
+}
+
+/// Adds words to a key's line in the state's own section; a key that only had its parent's line
+/// gets its own line with the parent's words kept. Words it already has are skipped.
+fn append_words(doc: &Doc, st: &'static State, key: &str, add: &[String]) -> OpResult {
+    let own = st.sections[0];
+    let m = Model::build(doc);
+    if m.section(own).is_none() {
+        return Err(format!("this file has no [{own}] section"));
+    }
+    let mine = m.section(own).and_then(|s| s.binds.iter().rev().find(|b| key_eq(&b.key, key)).cloned());
+    let mut words: Vec<String> = match &mine {
+        Some(b) => b.words.clone(),
+        None => {
+            let v = state_view(&m, st);
+            v.keys.get(key).and_then(|s| s.controls.iter().find(|c| matches!(c.src, Src::Section) && !c.blocked)).map(|c| c.words.clone()).unwrap_or_default()
+        }
+    };
+    let mut notes = Vec::new();
+    for w in add {
+        if words.iter().any(|x| x.eq_ignore_ascii_case(w)) {
+            notes.push(format!("{} already does that here", key_label(key)));
+            continue;
+        }
+        words.push(w.clone());
+    }
+    let (d, n) = set_bind(doc, own, key, &words.join(" "))?;
+    notes.extend(n);
+    Ok((d, notes))
+}
+
 /// Takes everything a key does in a state off it.
 pub fn clear_key(doc: &Doc, state_id: &str, key: &str) -> OpResult {
     let state = st(state_id)?;
@@ -623,6 +723,42 @@ mod tests {
         assert!(car.binds.iter().any(|b| b.key == "A" && b.words.is_empty()));
         assert!(car.binds.iter().any(|b| b.key == "Left" && b.words == ["@STEER_LEFT"]));
         assert!(notes[0].contains("[car] only"));
+    }
+
+    #[test]
+    fn rows_remove_and_move_one_action() {
+        use super::super::model::{key_rows, RowKind, RowSrc};
+        let d = def();
+        let rows_of = |d: &Doc, st: &str, k: &str| {
+            let v = state_view(&Model::build(d), state(st).unwrap());
+            key_rows(&Model::build(d), &v.keys.get(k).cloned().unwrap_or_default())
+        };
+        let find = |rows: &[Row], a: &str| rows.iter().find(|r| r.kind == RowKind::Action(a.into())).cloned().unwrap();
+        // R: a [foot] action and a native one, each removable on its own
+        let r = rows_of(&d, "foot", "R");
+        let heavy = find(&r, "MELEE_ATTACK_HEAVY");
+        assert!(matches!(heavy.src, RowSrc::Line { .. }));
+        let (d2, _) = remove_row(&d, "foot", "R", &heavy).unwrap();
+        let r2 = rows_of(&d2, "foot", "R");
+        assert!(!r2.iter().any(|x| x.kind == RowKind::Action("MELEE_ATTACK_HEAVY".into())));
+        assert!(r2.iter().any(|x| x.kind == RowKind::Action("MELEE_ATTACK_LIGHT".into())));
+        assert!(r2.iter().any(|x| x.kind == RowKind::Action("RELOAD".into())));
+        // a native action moves alone
+        let reload = find(&r, "RELOAD");
+        let (d3, _) = move_row(&d, "foot", "R", &reload, "K").unwrap();
+        assert!(rows_of(&d3, "foot", "K").iter().any(|x| x.kind == RowKind::Action("RELOAD".into()) && x.src == RowSrc::Native));
+        assert!(rows_of(&d3, "foot", "R").iter().any(|x| x.kind == RowKind::Action("MELEE_FIRE".into())));
+        // an added action is a row of its own, and goes again alone
+        let (d4, _) = add_action(&d, "foot", "E", "ACCURATE_AIM", AddTo::Section).unwrap();
+        let e = rows_of(&d4, "foot", "E");
+        let aim = find(&e, "ACCURATE_AIM");
+        let (d5, _) = remove_row(&d4, "foot", "E", &aim).unwrap();
+        assert_eq!(d5.text(), d.text());
+        // a group word moves with its timing; the old key keeps nothing of it
+        let w = rows_of(&d, "foot", "W");
+        let (d6, _) = move_row(&d, "foot", "W", &w[0], "Up").unwrap();
+        assert!(matches!(&rows_of(&d6, "foot", "Up")[0].kind, RowKind::Group { word, .. } if word == "@LS_UP"));
+        assert!(!rows_of(&d6, "foot", "W").iter().any(|x| matches!(x.kind, RowKind::Group { .. })));
     }
 
     #[test]
