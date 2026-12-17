@@ -210,6 +210,10 @@ impl BindingsTab {
                 Ok("changes") => t.drawer = Drawer::Changes,
                 _ => {}
             }
+            // TRUEKEYS_SNAPSHOT_OPEN=<row number>: that row of the key panel opened.
+            if let (Ok(n), Some(k)) = (std::env::var("TRUEKEYS_SNAPSHOT_OPEN"), t.selected.clone()) {
+                t.expanded.insert(format!("{}|{k}|{n}", t.state.id));
+            }
             if let (Ok(q), Some(k)) = (std::env::var("TRUEKEYS_SNAPSHOT_PICKER"), t.selected.clone()) {
                 t.picker = Some(Picker { key: k, query: q, to: AddTo::Section, unnamed: false, focus: false });
             }
@@ -978,7 +982,7 @@ impl BindingsTab {
                     ui.add_space(6.0);
                     row_title(ui, row);
                     if let Some(m) = members {
-                        let t = if open { "Hide".to_string() } else { format!("{} actions", m.len()) };
+                        let t = if open { "Hide".to_string() } else { format!("{} action{}", m.len(), if m.len() == 1 { "" } else { "s" }) };
                         if ui.add(theme::ghost(RichText::new(t).size(12.0).color(theme::ACCENT))).clicked() {
                             if open {
                                 self.expanded.remove(&id);
@@ -990,7 +994,7 @@ impl BindingsTab {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(6.0);
                         let editable = !matches!(row.kind, model::RowKind::Also(_) | model::RowKind::Blocked);
-                        if editable && !show_buttons {
+                        if !editable || !show_buttons {
                             ui.add_space(150.0); // where the buttons appear: the tags stay put
                         }
                         if editable && show_buttons {
@@ -1014,12 +1018,36 @@ impl BindingsTab {
                 }
                 if let (true, Some(m)) = (open, members) {
                     ui.add_space(2.0);
-                    for a in m {
-                        ui.horizontal(|ui| {
+                    // The controller button's other actions are ordinary actions: each moves or goes
+                    // on its own. A group's actions only go together (it is one word).
+                    let single = matches!(row.kind, model::RowKind::Also(_));
+                    for (j, a) in m.iter().enumerate() {
+                        let mid = format!("{id}|{j}");
+                        let show = single && (self.hover_row.as_deref() == Some(mid.as_str()) || self.capture.is_some());
+                        let sub = ui.horizontal(|ui| {
+                            ui.set_min_height(26.0);
+                            ui.set_min_width(ui.available_width());
                             ui.add_space(32.0);
                             action_name(ui, a, 13.0);
+                            if show {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.add_space(6.0);
+                                    let one = model::Row { kind: model::RowKind::Action(a.clone()), src: row.src.clone(), when: row.when.clone(), cat: row.cat };
+                                    if ui.add(egui::Button::new(RichText::new("Remove").size(12.0))).on_hover_text(remove_hint(&one)).clicked() {
+                                        let k = key.clone();
+                                        ed.edit(shared, |d| ops::remove_row(d, state.id, &k, &one));
+                                    }
+                                    if ui.add(egui::Button::new(RichText::new("Move…").size(12.0))).on_hover_text("Then press the key or mouse button it should go to").clicked() {
+                                        self.capture = Some(Capture::Row { row: one.clone(), from: key.clone() });
+                                        self.capture_mods = egui::Modifiers::NONE;
+                                    }
+                                });
+                            }
                         });
-                        ui.add_space(3.0);
+                        if single && ui.rect_contains_pointer(sub.response.rect) {
+                            hovered = Some(mid);
+                            ui.painter().rect_filled(sub.response.rect.shrink2(egui::vec2(2.0, 0.0)), CornerRadius::same(6), Color32::from_white_alpha(3));
+                        }
                     }
                     ui.add_space(6.0);
                 }
@@ -1330,7 +1358,7 @@ fn row_label(row: &model::Row) -> String {
     match &row.kind {
         model::RowKind::Action(a) => crate::editor::labels::prettify(a),
         model::RowKind::Group { label, .. } => label.clone(),
-        model::RowKind::Also(_) => "The controller button's other actions".into(),
+        model::RowKind::Also(_) => "More game actions on this key".into(),
         model::RowKind::Note(n) => n.clone(),
         model::RowKind::Blocked => "Nothing".into(),
     }
@@ -1344,8 +1372,8 @@ fn row_title(ui: &mut egui::Ui, row: &model::Row) {
             ui.label(RichText::new(word).monospace().size(11.0).color(theme::FAINT)).on_hover_text("A truekeys group: one key for several game actions that mean the same direction");
         }
         model::RowKind::Also(_) => {
-            ui.label(RichText::new("The controller button's other actions").size(13.5).color(theme::MUTED))
-                .on_hover_text("The game had these on the same controller button; truekeys keeps them on this key so nothing is lost. Read only.");
+            ui.label(RichText::new("More game actions on this key").size(14.5).color(theme::TEXT))
+                .on_hover_text("The game had these on the same controller button as this key's main action, for other prompts and minigames. truekeys keeps them here so those prompts work from the keyboard. Open the list to move or remove any of them.");
         }
         model::RowKind::Note(n) => {
             ui.label(RichText::new(n).size(14.5).color(theme::TEXT));

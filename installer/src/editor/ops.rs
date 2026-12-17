@@ -446,6 +446,14 @@ pub fn move_row(doc: &Doc, state_id: &str, from: &str, row: &Row, to: &str) -> O
     match (&row.src, &row.kind) {
         (_, RowKind::Also(_) | RowKind::Blocked) => Ok((doc.clone(), Vec::new())),
         (RowSrc::Native, RowKind::Action(a)) => {
+            let m = Model::build(doc);
+            let up = a.to_ascii_uppercase();
+            let in_generated = m.native.iter().any(|n| n.generated && key_eq(&n.key, from) && n.words.iter().any(|w| action_of(w).as_deref() == Some(up.as_str())));
+            if in_generated {
+                // Out of the generated block: a [native] line of its own on the new key.
+                let (d, _) = clear_native_words(doc, from, std::slice::from_ref(a))?;
+                return add_action(&d, state_id, &to, a, AddTo::Native);
+            }
             let (d, notes, _) = move_native_words(doc, from, &to, std::slice::from_ref(a))?;
             Ok((d, notes))
         }
@@ -756,6 +764,14 @@ mod tests {
         assert_eq!(d5.text(), d.text());
         // a group word moves with its timing; the old key keeps nothing of it
         let w = rows_of(&d, "foot", "W");
+        // one of the controller button's other actions moves alone, to a [native] line of its own
+        let also = Row { kind: RowKind::Action("TOGGLE_HOLSTER".into()), src: RowSrc::Native, when: String::new(), cat: crate::editor::labels::Category::Action };
+        let (d7, _) = move_row(&d, "foot", "Tab", &also, "K").unwrap();
+        let m7 = Model::build(&d7);
+        assert!(m7.native.iter().any(|n| n.key == "K" && !n.generated && n.words == ["TOGGLE_HOLSTER"]));
+        assert!(m7.native.iter().any(|n| n.key == "Tab" && n.generated && n.words.contains(&"PREV_CAMERA".to_string()) && !n.words.contains(&"TOGGLE_HOLSTER".to_string())));
+        let (d8, _) = remove_row(&d, "foot", "Tab", &also).unwrap();
+        assert!(!Model::build(&d8).native.iter().any(|n| n.words.contains(&"TOGGLE_HOLSTER".to_string())));
         let (d6, _) = move_row(&d, "foot", "W", &w[0], "Up").unwrap();
         assert!(matches!(&rows_of(&d6, "foot", "Up")[0].kind, RowKind::Group { word, .. } if word == "@LS_UP"));
         assert!(!rows_of(&d6, "foot", "W").iter().any(|x| matches!(x.kind, RowKind::Group { .. })));
