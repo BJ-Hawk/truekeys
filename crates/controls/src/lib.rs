@@ -549,6 +549,7 @@ mod game {
         /// weapons.rs: the right hand's item and whether it is a firearm; [melee] is in front.
         hand: Option<((u64, u64), bool)>,
         hand_raw: Option<Option<(u64, u64)>>,
+        hand_dumped: Vec<(u64, u64)>,
         melee: bool,
         pool_shot: bool,
         pool_cue: bool,
@@ -2148,6 +2149,17 @@ mod game {
                 let what = raw.flatten().map_or_else(|| String::from("empty"), |g| alloc::format!("{} (gun: {:?})", k.slots.describe(g), k.slots.firearm(g)));
                 let l = alloc::format!("HAND right hand: {} | loadout: {}", if raw.is_none() { String::from("unreadable") } else { what }, crate::weapons::loadout_line(base));
                 k.log.line(&l);
+                // Each weapon's memory once, for finding what marks a gun.
+                if let Some(g) = raw.flatten() {
+                    if k.cfg.log && !k.hand_dumped.contains(&g) {
+                        k.hand_dumped.push(g);
+                        let mut rows = Vec::new();
+                        crate::weapons::item_dump(base, g, &mut rows);
+                        for r in rows {
+                            k.log.line(&alloc::format!("HANDDUMP {r}"));
+                        }
+                    }
+                }
             }
             match raw {
                 Some(Some(g)) => {
@@ -3886,6 +3898,7 @@ mod game {
                 pool_ball: false,
                 hand: None,
                 hand_raw: None,
+                hand_dumped: Vec::new(),
                 melee: false,
                 pool_shot: false,
                 pool_cue: false,
