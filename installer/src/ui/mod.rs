@@ -3,6 +3,7 @@
 
 pub mod bindings;
 pub mod install;
+pub mod logo;
 pub mod settings;
 pub mod theme;
 
@@ -394,7 +395,7 @@ impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.add_space(4.0);
-            ui.label(RichText::new("truekeys").size(18.0).strong().color(theme::TEXT));
+            logo::show(ui, logo::Kind::Bar).on_hover_text(format!("truekeys {}", env!("CARGO_PKG_VERSION")));
             ui.add_space(16.0);
             for (tab, name) in [(Tab::Install, "Install"), (Tab::Bindings, "Bindings"), (Tab::Settings, "Settings")] {
                 if tab_button(ui, name, self.tab == tab).clicked() {

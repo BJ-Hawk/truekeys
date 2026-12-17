@@ -19,6 +19,8 @@ rfd = "0.15.3"
 # Profile hotkeys that work while the game has focus (RegisterHotKey on Windows, an X11 key grab
 # on Linux, which reaches games under Wine / XWayland).
 global-hotkey = "0.11"
+# Inflates the logo's PNGs (installer/res/logo/); on Linux also the bundled stand-in DLL.
+miniz_oxide = "0.8.9"
 
 # Windows: the UI uses the system's own fonts (src/fonts.rs) rather than carrying egui's; the font
 # data held strings generic YARA rules match. SHA-256 comes from the system (src/hash.rs). The
@@ -30,7 +32,6 @@ eframe = { version = "0.31.1", default-features = false, features = ["glow"] }
 [target.'cfg(not(windows))'.dependencies]
 eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 sha2 = "0.10.8"
-miniz_oxide = "0.8.9"
 
 [build-dependencies]
 miniz_oxide = "0.8.9"

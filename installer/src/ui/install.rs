@@ -114,6 +114,7 @@ impl InstallTab {
         let busy = self.busy.is_some();
 
         super::page(ui, 720.0, |ui| {
+            super::logo::show(ui, super::logo::Kind::Install);
             ui.label(RichText::new("Install truekeys").size(22.0).strong());
             ui.label(theme::muted("Native keyboard and mouse controls. Pick the game folder (the one with the game's .exe), then install. Start the game the way you always do."));
             ui.add_space(12.0);

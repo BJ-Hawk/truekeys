@@ -3,6 +3,8 @@
 
 pub mod backups;
 pub mod data;
+#[cfg(not(windows))]
+pub mod desktop;
 pub mod engine;
 pub mod files;
 pub mod game;

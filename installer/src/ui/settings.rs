@@ -14,6 +14,9 @@ pub struct SettingsTab {
     /// The profile waiting for a confirmed delete.
     deleting: Option<String>,
     show_backups: bool,
+    /// Linux: whether truekeys is in the app menu (read once, again after a change).
+    #[cfg(not(windows))]
+    desktop: Option<crate::app::desktop::State>,
 }
 
 /// What the Settings tab asks the Bindings tab to do (it owns the document being edited).
@@ -38,6 +41,11 @@ impl SettingsTab {
                 self.backups(&mut cols[1], shared);
             });
             ui.add_space(12.0);
+            #[cfg(not(windows))]
+            {
+                self.desktop(ui, shared);
+                ui.add_space(12.0);
+            }
             extra(ui, shared);
         });
     }
@@ -189,6 +197,50 @@ impl SettingsTab {
                 }
             });
         });
+    }
+
+    /// Linux: the app menu entry, which also gives the window its taskbar icon on Wayland.
+    #[cfg(not(windows))]
+    fn desktop(&mut self, ui: &mut egui::Ui, shared: &mut Shared) {
+        use crate::app::desktop::{self, State};
+        let state = self.desktop.get_or_insert_with(desktop::state).clone();
+        let mut done: Option<(Result<(), String>, &str)> = None;
+        theme::card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            theme::title(ui, "This computer", None);
+            let note = match state {
+                State::Missing => "Puts truekeys in your app menu and its icon in the taskbar: a .desktop file and icon in ~/.local/share.",
+                State::Current => "In your app menu, with its icon in the taskbar. Remove takes both away again.",
+                State::Outdated => "Out of date: an older icon, or it starts another copy of truekeys. Update fixes both.",
+            };
+            theme::row(ui, "App menu and taskbar icon", Some(note), |ui| match state {
+                State::Missing => {
+                    if ui.add(theme::primary("Add")).clicked() {
+                        done = Some((desktop::add(), "Added to your app menu. Restart truekeys to see its icon in the taskbar."));
+                    }
+                }
+                State::Current => {
+                    if ui.button("Remove").clicked() {
+                        done = Some((desktop::remove(), "Removed from your app menu."));
+                    }
+                }
+                State::Outdated => {
+                    if ui.button("Remove").clicked() {
+                        done = Some((desktop::remove(), "Removed from your app menu."));
+                    }
+                    if ui.add(theme::primary("Update")).clicked() {
+                        done = Some((desktop::add(), "Updated. Restart truekeys to see the new icon in the taskbar."));
+                    }
+                }
+            });
+        });
+        if let Some((result, ok)) = done {
+            match result {
+                Ok(()) => shared.toast(ok, true),
+                Err(e) => shared.toast(format!("Couldn't change the app menu: {e}"), false),
+            }
+            self.desktop = None;
+        }
     }
 
     fn game(&mut self, ui: &mut egui::Ui, shared: &mut Shared) {
