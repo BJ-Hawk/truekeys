@@ -1,4 +1,6 @@
-# truekeys
+<p align="center">
+  <img src="docs/img/truekeys-banner.svg" alt="truekeys" width="560">
+</p>
 
 <p align="center">
   <picture>
