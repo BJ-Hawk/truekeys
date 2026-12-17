@@ -1191,7 +1191,13 @@ impl BindingsTab {
         let Some(pk) = self.picker.as_mut() else { return };
         let state = self.state;
         let mut chosen: Option<String> = None;
+        let mut chosen_opt: Option<&'static str> = None;
         let mut close = false;
+        // Where truekeys' own keys are now (None: off).
+        let self_opts: BTreeMap<&str, Option<String>> = match self.ed.as_ref() {
+            Some(ed) => model::KEY_OPTIONS.iter().map(|(n, _, _)| (*n, ed.model.option(n).and_then(crate::editor::keys::canon_key))).collect(),
+            None => BTreeMap::new(),
+        };
         let modal = egui::Modal::new(egui::Id::new("action-picker")).frame(egui::Frame::new().fill(theme::PANEL).stroke(Stroke::new(1.0_f32, theme::LINE)).corner_radius(14).inner_margin(20)).show(ctx, |ui| {
             ui.set_width(640.0);
             ui.horizontal(|ui| {
@@ -1217,9 +1223,44 @@ impl BindingsTab {
             let mut contexts: Vec<&str> = state.classes.to_vec();
             contexts.extend(["any", state.id]);
             let hits: Vec<_> = actions::search(&pk.query, &contexts).into_iter().filter(|a| pk.unnamed || (a.named && a.control != actions::GameControl::None)).take(150).collect();
+            // truekeys' own keys ([options]) that count in this state and match the search.
+            let words: Vec<String> = pk.query.split_whitespace().map(str::to_ascii_lowercase).collect();
+            let opts: Vec<&(&str, &str, &str)> = model::KEY_OPTIONS
+                .iter()
+                .filter(|(n, l, a)| model::key_option_in(n, state) && words.iter().all(|w| format!("{n} {l} {a} truekeys").to_ascii_lowercase().contains(w.as_str())))
+                .collect();
             egui::ScrollArea::vertical().max_height(400.0).auto_shrink([false, false]).show(ui, |ui| {
-                if hits.is_empty() {
+                if hits.is_empty() && opts.is_empty() {
                     ui.label(theme::muted("No action matches."));
+                }
+                for (name, label, about) in opts {
+                    let now = self_opts.get(*name).cloned().flatten();
+                    let resp = egui::Frame::new().fill(theme::RAISED).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let (r, p) = ui.allocate_painter(egui::vec2(4.0, 18.0), Sense::hover());
+                            p.rect_filled(r.rect, CornerRadius::same(2), theme::ACCENT);
+                            ui.label(RichText::new(*label).color(theme::TEXT).size(14.5));
+                            ui.label(RichText::new("truekeys key").color(theme::FAINT).size(12.0));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(RichText::new(*name).monospace().size(11.5).color(theme::FAINT));
+                            });
+                        });
+                        let where_now = match &now {
+                            Some(k) if crate::editor::keys::key_eq(k, &pk.key) => "Already on this key.".to_string(),
+                            Some(k) => format!("Moves here from {}: one key at a time.", key_label(k)),
+                            None => "Off now: this gives it a key.".to_string(),
+                        };
+                        ui.label(RichText::new(format!("{about} {where_now}")).color(theme::MUTED).size(12.5));
+                    });
+                    let r = ui.interact(resp.response.rect, ui.id().with(("pick-opt", *name)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if r.hovered() {
+                        ui.painter().rect_stroke(resp.response.rect, CornerRadius::same(8), Stroke::new(1.0_f32, theme::ACCENT), egui::StrokeKind::Inside);
+                    }
+                    if r.clicked() {
+                        chosen_opt = Some(*name);
+                    }
+                    ui.add_space(4.0);
                 }
                 for a in hits {
                     let resp = egui::Frame::new().fill(theme::RAISED).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
@@ -1258,6 +1299,14 @@ impl BindingsTab {
             }
         });
         if modal.should_close() {
+            close = true;
+        }
+        if let Some(name) = chosen_opt {
+            let key = pk.key.clone();
+            if let Some(ed) = self.ed.as_mut() {
+                ed.edit(shared, |d| ops::set_option(d, "options", name, &key));
+            }
+            self.selected = Some(key);
             close = true;
         }
         if let Some(name) = chosen {
@@ -1335,8 +1384,6 @@ const OPTION_ROWS: &[(&str, &str, &str, &str)] = &[
     ("mouse", "sensitivity", "Mouse sensitivity", "1 is the default; higher turns faster."),
     ("options", "tap_ms", "Tap time (ms)", "How long a tap action is held."),
     ("options", "hold_ms", "Hold time (ms)", "Held longer than this counts as a hold."),
-    ("options", "pressure_key", "Pressure meter key", "Tap it, then move the mouse: trigger pressure."),
-    ("options", "aim_key", "Aim key", "Held on foot: the [aim] keys."),
 ];
 
 /// One game action: the catalogue's label and its name; what truekeys knows of it on hover.
@@ -1376,7 +1423,13 @@ fn row_title(ui: &mut egui::Ui, row: &model::Row) {
                 .on_hover_text("The game had these on the same controller button as this key's main action, for other prompts and minigames. truekeys keeps them here so those prompts work from the keyboard. Open the list to move or remove any of them.");
         }
         model::RowKind::Note(n) => {
-            ui.label(RichText::new(n).size(14.5).color(theme::TEXT));
+            let r = ui.label(RichText::new(n).size(14.5).color(theme::TEXT));
+            if let model::RowSrc::Option { name } = &row.src {
+                ui.label(RichText::new(name).monospace().size(11.0).color(theme::FAINT));
+                if let Some((_, _, about)) = model::KEY_OPTIONS.iter().find(|(n, _, _)| n == name) {
+                    r.on_hover_text(*about);
+                }
+            }
         }
         model::RowKind::Blocked => {
             ui.label(RichText::new("Nothing here").size(14.5).color(theme::MUTED)).on_hover_text("This state's line is empty on purpose, so the parent sections don't answer for this key.");
@@ -1395,6 +1448,7 @@ fn row_tags(row: &model::Row) -> Vec<String> {
         model::RowSrc::Hidden { key } => t.push(format!("via hidden key {key}")),
         model::RowSrc::Line { section, inherited: true, .. } => t.push(format!("from [{section}]")),
         model::RowSrc::Line { .. } => {}
+        model::RowSrc::Option { .. } => t.push("truekeys key".into()),
     }
     t
 }
@@ -1405,6 +1459,7 @@ fn remove_hint(row: &model::Row) -> String {
         model::RowSrc::Hidden { key } => format!("Takes it off the hidden key {key}: every key that presses {key} loses it"),
         model::RowSrc::Line { section, inherited: true, .. } => format!("Takes it off this key in this state only; [{section}] stays as it is"),
         model::RowSrc::Line { .. } => "Takes it off this key in this state".into(),
+        model::RowSrc::Option { name } => format!("Turns the {} off: it has no key until you give it one (Add action on any key)", ops::option_label(name).to_lowercase()),
     }
 }
 

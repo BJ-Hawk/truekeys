@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::doc::{format_bind, Doc};
 use super::keys::{canon_key, key_eq, key_label};
 use super::labels::{class_of_word, control_by_id, prettify};
-use super::model::{action_of, alias_target, primary, state, state_view, Control, Model, Row, RowKind, RowSrc, Src, State};
+use super::model::{action_of, alias_target, key_option_in, primary, state, state_view, Control, Model, Row, RowKind, RowSrc, Src, State, KEY_OPTIONS};
 
 /// The edited document and notes for the person.
 pub type OpResult = Result<(Doc, Vec<String>), String>;
@@ -299,6 +299,9 @@ pub fn move_control(doc: &Doc, state_id: &str, control: &Control, from: &str, to
         let (d, notes, _) = move_native_words(doc, from, &target, &words_of_control(control))?;
         return Ok((d, notes));
     }
+    if control.src == Src::Option {
+        return set_option(doc, "options", &control.words[0], &target);
+    }
     move_section_bind(doc, state, control, from, &target)
 }
 
@@ -378,6 +381,9 @@ pub fn clear_control(doc: &Doc, state_id: &str, control: &Control, key: &str) ->
     if control.src == Src::Native {
         return clear_native_words(doc, key, &words_of_control(control));
     }
+    if control.src == Src::Option {
+        return set_option(doc, "options", &control.words[0], "");
+    }
     let k = canon_key(key).unwrap_or_else(|| key.to_string());
     let m = Model::build(doc);
     let own = state.sections[0];
@@ -404,6 +410,11 @@ pub fn remove_row(doc: &Doc, state_id: &str, key: &str, row: &Row) -> OpResult {
     let k = canon_key(key).unwrap_or_else(|| key.to_string());
     match (&row.src, &row.kind) {
         (_, RowKind::Also(_)) => Ok((doc.clone(), Vec::new())),
+        (RowSrc::Option { name }, _) => {
+            let (d, mut notes) = set_option(doc, "options", name, "")?;
+            notes.push(format!("{} is off until it gets a key again", option_label(name)));
+            Ok((d, notes))
+        }
         (RowSrc::Native, RowKind::Action(a)) => clear_native_words(doc, &k, std::slice::from_ref(a)),
         (RowSrc::Hidden { key: hk }, RowKind::Action(a)) => {
             let users = Model::build(doc).sections.iter().flat_map(|s| &s.binds).filter(|b| b.words.iter().any(|w| alias_target(w).is_some_and(|t| t == *hk))).count();
@@ -445,6 +456,7 @@ pub fn move_row(doc: &Doc, state_id: &str, from: &str, row: &Row, to: &str) -> O
     }
     match (&row.src, &row.kind) {
         (_, RowKind::Also(_) | RowKind::Blocked) => Ok((doc.clone(), Vec::new())),
+        (RowSrc::Option { name }, _) => set_option(doc, "options", name, &to),
         (RowSrc::Native, RowKind::Action(a)) => {
             let m = Model::build(doc);
             let up = a.to_ascii_uppercase();
@@ -666,7 +678,21 @@ pub fn reset_key(doc: &Doc, default: &Doc, state_id: &str, key: &str) -> OpResul
         }
     }
     d.remove_lines(&gone);
+    // [options] keys: one that is on this key in either file goes back to the default's key
+    for (name, _, _) in KEY_OPTIONS.iter().filter(|(n, _, _)| key_option_in(n, state)) {
+        let m = Model::build(&d);
+        let cur = m.option(name).and_then(canon_key);
+        let want = dm.option(name).and_then(canon_key);
+        if cur != want && (cur.as_deref() == Some(k.as_str()) || want.as_deref() == Some(k.as_str())) {
+            d = set_option(&d, "options", name, dm.option(name).unwrap_or(""))?.0;
+        }
+    }
     Ok((d, Vec::new()))
+}
+
+/// An [options] key's label ("Aim layer").
+pub fn option_label(name: &str) -> &'static str {
+    KEY_OPTIONS.iter().find(|(n, _, _)| *n == name).map_or("That key", |(_, l, _)| l)
 }
 
 /// Whether a key differs from the default in a state.
@@ -731,6 +757,37 @@ mod tests {
         assert!(car.binds.iter().any(|b| b.key == "A" && b.words.is_empty()));
         assert!(car.binds.iter().any(|b| b.key == "Left" && b.words == ["@STEER_LEFT"]));
         assert!(notes[0].contains("[car] only"));
+    }
+
+    #[test]
+    fn truekeys_own_keys_are_rows_that_move() {
+        use super::super::model::{key_rows, RowSrc};
+        let d = def();
+        let rows_of = |d: &Doc, st: &str, k: &str| {
+            let v = state_view(&Model::build(d), state(st).unwrap());
+            key_rows(&Model::build(d), &v.keys.get(k).cloned().unwrap_or_default())
+        };
+        let opt = |rows: &[Row], n: &str| rows.iter().find(|r| r.src == RowSrc::Option { name: n.into() }).cloned();
+        // the aim key on foot only; the pressure meter in vehicles too, not in menus
+        assert!(opt(&rows_of(&d, "foot", "Mouse2"), "aim_key").is_some());
+        assert!(opt(&rows_of(&d, "car", "Mouse2"), "aim_key").is_none());
+        assert!(opt(&rows_of(&d, "car", "LAlt"), "pressure_key").is_some());
+        assert!(opt(&rows_of(&d, "menu", "LAlt"), "pressure_key").is_none());
+        // moved, taken off and given a key again
+        let aim = opt(&rows_of(&d, "foot", "Mouse2"), "aim_key").unwrap();
+        let (d2, _) = move_row(&d, "foot", "Mouse2", &aim, "Mouse4").unwrap();
+        assert_eq!(Model::build(&d2).option("aim_key"), Some("Mouse4"));
+        assert!(opt(&rows_of(&d2, "aim", "Mouse4"), "aim_key").is_some());
+        let meter = opt(&rows_of(&d, "foot", "LAlt"), "pressure_key").unwrap();
+        let (d3, _) = remove_row(&d, "foot", "LAlt", &meter).unwrap();
+        assert_eq!(Model::build(&d3).option("pressure_key"), Some(""));
+        let (d4, _) = set_option(&d3, "options", "pressure_key", "CapsLock").unwrap();
+        assert!(opt(&rows_of(&d4, "boat", "CapsLock"), "pressure_key").is_some());
+        // a whole-key swap and a reset take it along / back
+        let (d5, _) = swap_keys(&d, "foot", "LAlt", "RAlt").unwrap();
+        assert_eq!(Model::build(&d5).option("pressure_key"), Some("RAlt"));
+        let (d6, _) = reset_key(&d2, &d, "foot", "Mouse2").unwrap();
+        assert_eq!(Model::build(&d6).option("aim_key"), Some("Mouse2"));
     }
 
     #[test]

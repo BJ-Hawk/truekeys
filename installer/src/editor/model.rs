@@ -452,6 +452,22 @@ impl Model {
 pub enum Src {
     Native,
     Section,
+    /// A key truekeys itself watches, from [options] (`aim_key`, `pressure_key`).
+    Option,
+}
+
+/// The [options] keys truekeys watches itself: (option, label, what it does, a state it counts in).
+pub static KEY_OPTIONS: &[(&str, &str, &str)] = &[
+    ("aim_key", "Aim layer", "Held on foot, the Aiming keys come in front of the on-foot ones. Aiming itself is the game's AIM action (on right mouse by default)."),
+    ("pressure_key", "Pressure meter", "Tap it to open the trigger pressure meter, then move the mouse up / down (the throttle in vehicles, how hard minigame triggers press); tap again to close. Or hold it to adjust only while held."),
+];
+
+/// Whether a key option counts in a state: the aim key on foot only, the meter everywhere but menus.
+pub fn key_option_in(option: &str, state: &State) -> bool {
+    match option {
+        "aim_key" => state.classes.contains(&"foot"),
+        _ => !state.classes.contains(&"menu"),
+    }
 }
 
 /// One function a key has in a state.
@@ -646,6 +662,8 @@ pub enum RowSrc {
     Line { section: String, inherited: bool, words: Vec<String> },
     /// A hidden key's [native] line, which the key's line presses (`key:F22`).
     Hidden { key: String },
+    /// An [options] key (`aim_key`, `pressure_key`).
+    Option { name: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -747,6 +765,10 @@ pub fn key_rows(model: &Model, slot: &Slot) -> Vec<Row> {
         }
     }
     for c in &slot.controls {
+        if c.src == Src::Option {
+            out.push(Row { kind: RowKind::Note(c.label.clone()), src: RowSrc::Option { name: c.words[0].clone() }, when: String::new(), cat: c.cat });
+            continue;
+        }
         if c.blocked {
             let section = c.section.clone().unwrap_or_default();
             out.push(Row { kind: RowKind::Blocked, src: RowSrc::Line { section, inherited: c.inherited, words: Vec::new() }, when: String::new(), cat: Category::Other });
@@ -850,6 +872,29 @@ pub fn state_view(model: &Model, state: &'static State) -> View {
                 comment: nb.comment.clone(),
             });
         }
+    }
+    // [options] keys
+    for (name, label, about) in KEY_OPTIONS {
+        if !key_option_in(name, state) {
+            continue;
+        }
+        let Some((key, o)) = model.options.get(*name).and_then(|o| canon_key(&o.value).map(|k| (k, o))) else { continue };
+        keys.entry(key).or_default().controls.push(Control {
+            id: format!("o:{name}"),
+            label: label.to_string(),
+            cat: if *name == "aim_key" { Category::Combat } else { Category::Action },
+            src: Src::Option,
+            words: vec![name.to_string()],
+            lines: vec![o.idx],
+            section: Some("options".into()),
+            inherited: false,
+            blocked: false,
+            generated: false,
+            alias: false,
+            internal_alias: false,
+            curated: true,
+            comment: about.to_string(),
+        });
     }
     // sections, front to back
     let mut order: Vec<String> = Vec::new();
