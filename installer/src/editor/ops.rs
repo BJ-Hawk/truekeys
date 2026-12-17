@@ -630,7 +630,7 @@ mod tests {
         let d = def();
         let (d2, _) = swap_keys(&d, "foot", "Space", "LCtrl").unwrap();
         assert_eq!(key_function(&d2, "foot", "LCtrl").as_deref(), Some("Jump"));
-        assert_eq!(key_function(&d2, "foot", "Space").as_deref(), Some("Crouch / dive"));
+        assert_eq!(key_function(&d2, "foot", "Space").as_deref(), Some("Duck"));
         assert!(!Model::build(&d2).keys_seen.contains("F24"));
         // back again: the same functions where they were
         let (d3, _) = swap_keys(&d2, "foot", "Space", "LCtrl").unwrap();
@@ -651,7 +651,7 @@ mod tests {
         let (d3, _) = reset_key(&d2, &d, "foot", "Space").unwrap();
         let (d4, _) = reset_key(&d3, &d, "foot", "LCtrl").unwrap();
         assert_eq!(key_function(&d4, "foot", "Space").as_deref(), Some("Jump"));
-        assert_eq!(key_function(&d4, "foot", "LCtrl").as_deref(), Some("Crouch / dive"));
+        assert_eq!(key_function(&d4, "foot", "LCtrl").as_deref(), Some("Duck"));
         assert!(!key_changed(&d4, &d, "foot", "Space"));
         let fwd = control(&d, "foot", "W", "Move forward");
         let (m, _) = move_control(&d, "foot", &fwd, "W", "Up").unwrap();

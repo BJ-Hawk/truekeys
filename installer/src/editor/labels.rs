@@ -48,47 +48,51 @@ impl Category {
     }
 }
 
-/// A named control: the [native] actions that make one function.
+/// A named control: the [native] actions that make one function. Its name is the game's name of its
+/// first action (see [`ControlDef::label`]), so the app never shows a name the game doesn't have.
 #[derive(Debug)]
 pub struct ControlDef {
     pub id: &'static str,
-    pub label: &'static str,
     pub cat: Category,
     pub words: &'static [&'static str],
     /// The state that must have a key for it (else a warning).
     pub required: Option<&'static str>,
 }
 
-const fn c(id: &'static str, label: &'static str, cat: Category, words: &'static [&'static str], required: Option<&'static str>) -> ControlDef {
-    ControlDef { id, label, cat, words, required }
+const fn c(id: &'static str, cat: Category, words: &'static [&'static str], required: Option<&'static str>) -> ControlDef {
+    ControlDef { id, cat, words, required }
+}
+
+impl ControlDef {
+    /// The catalogue's label of its first action.
+    pub fn label(&self) -> String {
+        prettify(self.words[0])
+    }
 }
 
 use Category::*;
 
 pub static CONTROLS: &[ControlDef] = &[
     // on foot
-    c("jump", "Jump", Move, &["JUMP"], Some("foot")),
-    c("crouch", "Crouch / dive", Move, &["DUCK", "DIVE"], None),
-    c("rest", "Rest", Action, &["DYNAMIC_REST_SCENARIO"], None),
-    c("sprint", "Sprint", Move, &["SPRINT", "VEH_PUSHBIKE_SPRINT_ALT"], None),
-    c("enter_exit", "Enter / exit vehicle", Vehicle, &["ENTER", "QUICK_SWAP_WEAPON", "PARACHUTE_DETACH", "VEH_EXIT"], Some("foot")),
-    c("interact", "Interact / talk / loot", Action, &["CONTEXT", "CONTEXT_Y", "LOOT", "TALK", "INTERACT_LOCKON_Y", "DYNAMIC_SCENARIO"], Some("foot")),
-    c("pickup", "Pick up a weapon", Action, &["PICKUP"], None),
-    c("cover", "Cover", Action, &["COVER"], None),
-    c("reload", "Reload / grab", Combat, &["RELOAD", "MELEE_FIRE", "MELEE_FIRE_HOLD_ON", "MELEE_GRAPPLE", "MELEE_GRAPPLE_HOLD_ON", "MELEE_GRAPPLE_AUTO_GRAB", "MELEE_GRAPPLE_RELEASE"], None),
-    c("wheel", "Weapon wheel (hold)", Combat, &["OPEN_WHEEL_MENU", "ID_34B"], None),
-    c("throw", "Quick throw", Combat, &["QUICK_THROW", "QUICK_THROW_AIM"], None),
-    c("detonate", "Detonate", Combat, &["DETONATE"], None),
-    c("ping", "Ping", Camera, &["PING"], None),
-    c("phone", "Phone", Menu, &["PHONE"], None),
-    c("radar", "Minimap (hold: nearby places)", Camera, &["SELECT_RADAR_MODE", "MAINTAIN_RADAR_MODE", "REVEAL_HUD"], None),
-    c("look_behind", "Look behind", Camera, &["LOOK_BEHIND"], None),
-    c("map", "Map", Menu, &["MAP"], Some("foot")),
-    c("switch_character", "Switch character", Action, &["SWITCH_CHARACTER"], None),
-    c(
-        "attack",
-        "Attack / fire",
-        Combat,
+    c("jump", Move, &["JUMP"], Some("foot")),
+    c("crouch", Move, &["DUCK", "DIVE"], None),
+    c("rest", Action, &["DYNAMIC_REST_SCENARIO"], None),
+    c("sprint", Move, &["SPRINT", "VEH_PUSHBIKE_SPRINT_ALT"], None),
+    c("enter_exit", Vehicle, &["ENTER", "QUICK_SWAP_WEAPON", "PARACHUTE_DETACH", "VEH_EXIT"], Some("foot")),
+    c("interact", Action, &["CONTEXT", "CONTEXT_Y", "LOOT", "TALK", "INTERACT_LOCKON_Y", "DYNAMIC_SCENARIO"], Some("foot")),
+    c("pickup", Action, &["PICKUP"], None),
+    c("cover", Action, &["COVER"], None),
+    c("reload", Combat, &["RELOAD", "MELEE_FIRE", "MELEE_FIRE_HOLD_ON", "MELEE_GRAPPLE", "MELEE_GRAPPLE_HOLD_ON", "MELEE_GRAPPLE_AUTO_GRAB", "MELEE_GRAPPLE_RELEASE"], None),
+    c("wheel", Combat, &["OPEN_WHEEL_MENU", "ID_34B"], None),
+    c("throw", Combat, &["QUICK_THROW", "QUICK_THROW_AIM"], None),
+    c("detonate", Combat, &["DETONATE"], None),
+    c("ping", Camera, &["PING"], None),
+    c("phone", Menu, &["PHONE"], None),
+    c("radar", Camera, &["SELECT_RADAR_MODE", "MAINTAIN_RADAR_MODE", "REVEAL_HUD"], None),
+    c("look_behind", Camera, &["LOOK_BEHIND"], None),
+    c("map", Menu, &["MAP"], Some("foot")),
+    c("switch_character", Action, &["SWITCH_CHARACTER"], None),
+    c("attack", Combat,
         &[
             "ATTACK", "DRAW_WEAPON", "MELEE_ATTACK", "MELEE_ATTACK_HOLD_ON", "MELEE_ATTACK_LIGHT", "MELEE_ATTACK_HEAVY", "MELEE_ATTACK_COMBO", "MELEE_GRAPPLE_ATTACK",
             "MELEE_GRAPPLE_ATTACK_HOLD_ON", "MELEE_GRAPPLE_ATTACK_LIGHT", "MELEE_GRAPPLE_ATTACK_HEAVY", "VEH_ATTACK", "VEH_CAR_ATTACK", "VEH_PASSENGER_ATTACK",
@@ -96,43 +100,43 @@ pub static CONTROLS: &[ControlDef] = &[
         ],
         Some("foot"),
     ),
-    c("aim", "Aim", Combat, &["AIM", "INTERACT_LOCKON", "MELEE_STRAFE", "VEH_AIM", "VEH_CAR_AIM", "VEH_PASSENGER_AIM", "VEH_BOAT_AIM", "VEH_PLANE_AIM"], Some("foot")),
-    c("focus", "Focus mode", Combat, &["SPECIAL_ABILITY"], None),
-    c("aim_sight", "Aim down the sight", Combat, &["ACCURATE_AIM"], None),
-    c("camera_view", "Camera view", Camera, &["NEXT_CAMERA"], None),
-    c("shoulder", "Switch shoulder", Combat, &["SWITCH_SHOULDER"], None),
-    c("zoom_in", "Scope zoom in", Combat, &["SNIPER_ZOOM_IN_SECONDARY"], None),
-    c("zoom_out", "Scope zoom out", Combat, &["SNIPER_ZOOM_OUT_SECONDARY"], None),
+    c("aim", Combat, &["AIM", "INTERACT_LOCKON", "MELEE_STRAFE", "VEH_AIM", "VEH_CAR_AIM", "VEH_PASSENGER_AIM", "VEH_BOAT_AIM", "VEH_PLANE_AIM"], Some("foot")),
+    c("focus", Combat, &["SPECIAL_ABILITY"], None),
+    c("aim_sight", Combat, &["ACCURATE_AIM"], None),
+    c("camera_view", Camera, &["NEXT_CAMERA"], None),
+    c("shoulder", Combat, &["SWITCH_SHOULDER"], None),
+    c("zoom_in", Combat, &["SNIPER_ZOOM_IN_SECONDARY"], None),
+    c("zoom_out", Combat, &["SNIPER_ZOOM_OUT_SECONDARY"], None),
     // vehicles
-    c("horn", "Horn", Vehicle, &["VEH_HORN"], None),
-    c("headlights", "Headlights / shuffle seat / bell", Vehicle, &["VEH_HEADLIGHT_NEXT", "VEH_SHUFFLE", "VEH_PUSHBIKE_BELL"], None),
-    c("veh_duck", "Duck in vehicle", Vehicle, &["VEH_DUCK"], None),
-    c("handbrake", "Handbrake", Vehicle, &["VEH_HANDBRAKE", "VEH_HANDBRAKE_ALT", "VEH_PUSHBIKE_JUMP"], None),
-    c("boost", "Car boost", Vehicle, &["VEH_CAR_BOOST"], None),
-    c("boat_accel", "Boat accelerate", Vehicle, &["VEH_BOAT_ACCELERATE", "VEH_OAR_DRIVEN_BOAT_ACCELERATE"], None),
-    c("throttle_up", "Aircraft throttle up", Vehicle, &["VEH_FLY_THROTTLE_UP", "VEH_PLANE_THROTTLE_UP"], None),
-    c("throttle_down", "Aircraft throttle down", Vehicle, &["VEH_FLY_THROTTLE_DOWN", "VEH_PLANE_THROTTLE_DOWN"], None),
-    c("brake", "Brake / reverse", Vehicle, &["VEH_BRAKE", "VEH_CAR_BRAKE", "VEH_BOAT_BRAKE", "VEH_PUSHBIKE_FRONT_BRAKE"], None),
-    c("rear_brake", "Bicycle rear brake", Vehicle, &["VEH_PUSHBIKE_REAR_BRAKE"], None),
-    c("yaw_left", "Aircraft yaw left", Vehicle, &["VEH_FLY_YAW_LEFT", "VEH_PLANE_YAW_LEFT"], None),
-    c("yaw_right", "Aircraft yaw right", Vehicle, &["VEH_FLY_YAW_RIGHT", "VEH_PLANE_YAW_RIGHT"], None),
-    c("vertical_flight", "Vertical flight mode", Vehicle, &["VEH_FLY_VERTICAL_FLIGHT_MODE"], None),
-    c("target_left", "Select target left", Vehicle, &["VEH_FLY_SELECT_TARGET_LEFT"], None),
-    c("target_right", "Select target right", Vehicle, &["VEH_FLY_SELECT_TARGET_RIGHT"], None),
-    c("veh_melee", "Vehicle melee / reload", Vehicle, &["VEHICLE_MELEE", "VEH_RELOAD"], None),
-    c("lock_on_veh", "Lock on from a vehicle", Vehicle, &["INTERACT_LOCKON_VEH"], None),
+    c("horn", Vehicle, &["VEH_HORN"], None),
+    c("headlights", Vehicle, &["VEH_HEADLIGHT_NEXT", "VEH_SHUFFLE", "VEH_PUSHBIKE_BELL"], None),
+    c("veh_duck", Vehicle, &["VEH_DUCK"], None),
+    c("handbrake", Vehicle, &["VEH_HANDBRAKE", "VEH_HANDBRAKE_ALT", "VEH_PUSHBIKE_JUMP"], None),
+    c("boost", Vehicle, &["VEH_CAR_BOOST"], None),
+    c("boat_accel", Vehicle, &["VEH_BOAT_ACCELERATE", "VEH_OAR_DRIVEN_BOAT_ACCELERATE"], None),
+    c("throttle_up", Vehicle, &["VEH_FLY_THROTTLE_UP", "VEH_PLANE_THROTTLE_UP"], None),
+    c("throttle_down", Vehicle, &["VEH_FLY_THROTTLE_DOWN", "VEH_PLANE_THROTTLE_DOWN"], None),
+    c("brake", Vehicle, &["VEH_BRAKE", "VEH_CAR_BRAKE", "VEH_BOAT_BRAKE", "VEH_PUSHBIKE_FRONT_BRAKE"], None),
+    c("rear_brake", Vehicle, &["VEH_PUSHBIKE_REAR_BRAKE"], None),
+    c("yaw_left", Vehicle, &["VEH_FLY_YAW_LEFT", "VEH_PLANE_YAW_LEFT"], None),
+    c("yaw_right", Vehicle, &["VEH_FLY_YAW_RIGHT", "VEH_PLANE_YAW_RIGHT"], None),
+    c("vertical_flight", Vehicle, &["VEH_FLY_VERTICAL_FLIGHT_MODE"], None),
+    c("target_left", Vehicle, &["VEH_FLY_SELECT_TARGET_LEFT"], None),
+    c("target_right", Vehicle, &["VEH_FLY_SELECT_TARGET_RIGHT"], None),
+    c("veh_melee", Vehicle, &["VEHICLE_MELEE", "VEH_RELOAD"], None),
+    c("lock_on_veh", Vehicle, &["INTERACT_LOCKON_VEH"], None),
     // menus
-    c("pause", "Pause", Menu, &["FRONTEND_PAUSE"], Some("menu")),
-    c("accept", "Accept", Menu, &["FRONTEND_ACCEPT", "GAME_MENU_ACCEPT", "FRONTEND_RDOWN", "SKIP_CUTSCENE"], Some("menu")),
-    c("back", "Back / cancel", Menu, &["FRONTEND_CANCEL", "GAME_MENU_CANCEL", "FRONTEND_RRIGHT"], Some("menu")),
-    c("tab_left", "Previous tab", Menu, &["FRONTEND_LB", "GAME_MENU_TAB_LEFT"], None),
-    c("tab_right", "Next tab", Menu, &["FRONTEND_RB", "GAME_MENU_TAB_RIGHT"], None),
-    c("menu_option", "Option (X)", Menu, &["FRONTEND_X", "FRONTEND_RLEFT", "GAME_MENU_OPTION"], None),
-    c("menu_delete", "Delete", Menu, &["FRONTEND_DELETE"], None),
-    c("menu_up", "Menu up", Menu, &["GAME_MENU_STICK_UP", "FRONTEND_NAV_UP"], None),
-    c("menu_down", "Menu down", Menu, &["GAME_MENU_STICK_DOWN", "FRONTEND_NAV_DOWN"], None),
-    c("menu_left", "Menu left", Menu, &["GAME_MENU_STICK_LEFT", "FRONTEND_NAV_LEFT", "SHOP_MENU_STICK_LEFT", "SHOP_MENU_LEFT"], None),
-    c("menu_right", "Menu right", Menu, &["GAME_MENU_STICK_RIGHT", "FRONTEND_NAV_RIGHT", "SHOP_MENU_STICK_RIGHT", "SHOP_MENU_RIGHT"], None),
+    c("pause", Menu, &["FRONTEND_PAUSE"], Some("menu")),
+    c("accept", Menu, &["FRONTEND_ACCEPT", "GAME_MENU_ACCEPT", "FRONTEND_RDOWN", "SKIP_CUTSCENE"], Some("menu")),
+    c("back", Menu, &["FRONTEND_CANCEL", "GAME_MENU_CANCEL", "FRONTEND_RRIGHT"], Some("menu")),
+    c("tab_left", Menu, &["FRONTEND_LB", "GAME_MENU_TAB_LEFT"], None),
+    c("tab_right", Menu, &["FRONTEND_RB", "GAME_MENU_TAB_RIGHT"], None),
+    c("menu_option", Menu, &["FRONTEND_X", "FRONTEND_RLEFT", "GAME_MENU_OPTION"], None),
+    c("menu_delete", Menu, &["FRONTEND_DELETE"], None),
+    c("menu_up", Menu, &["GAME_MENU_STICK_UP", "FRONTEND_NAV_UP"], None),
+    c("menu_down", Menu, &["GAME_MENU_STICK_DOWN", "FRONTEND_NAV_DOWN"], None),
+    c("menu_left", Menu, &["GAME_MENU_STICK_LEFT", "FRONTEND_NAV_LEFT", "SHOP_MENU_STICK_LEFT", "SHOP_MENU_LEFT"], None),
+    c("menu_right", Menu, &["GAME_MENU_STICK_RIGHT", "FRONTEND_NAV_RIGHT", "SHOP_MENU_STICK_RIGHT", "SHOP_MENU_RIGHT"], None),
 ];
 
 /// The control that claims an action word (upper case, no INPUT_).
@@ -161,31 +165,6 @@ pub fn group_label(word: &str) -> Option<(&'static str, Category)> {
         "@LEAN_BACK" => ("Lean back", Vehicle),
         "@ACCEPT" => ("Accept", Menu),
         "@BACK" => ("Back", Menu),
-        _ => return None,
-    })
-}
-
-/// Readable names for actions the default's sections use directly (layers such as the weapon
-/// wheel, the radio and the pool table), where the plain name reads badly.
-pub fn section_action_label(action: &str) -> Option<&'static str> {
-    Some(match action {
-        "HUD_QUICK_SELECT_PREV_ITEM" => "Previous item in the slot",
-        "HUD_QUICK_SELECT_NEXT_ITEM" => "Next item in the slot",
-        "HUD_QUICK_SELECT_QUICK_USE_RDOWN" => "Use / equip the hovered item",
-        "HUD_QUICK_SELECT_QUICK_USE_PRIMARY" => "Quick use (pills / suppressor / episodes)",
-        "HUD_QUICK_SELECT_QUICK_USE_SECONDARY" => "Quick use (adrenaline)",
-        "HUD_QUICK_SELECT_NEXT_WHEEL" => "Equipment / items view",
-        "HUD_QUICK_SELECT_AUDIO_SELECTION_PREV" => "Previous station",
-        "HUD_QUICK_SELECT_AUDIO_SELECTION_NEXT" => "Next station",
-        "HUD_QUICK_SELECT_STICK_UP" => "List up",
-        "HUD_QUICK_SELECT_STICK_DOWN" => "List down",
-        "VEH_SELECT_PREV_WEAPON" | "VEH_FLY_SELECT_PREV_WEAPON" => "Previous vehicle weapon",
-        "VEH_SELECT_NEXT_WEAPON" | "VEH_FLY_SELECT_NEXT_WEAPON" => "Next vehicle weapon",
-        "VEH_ACCELERATE" | "VEH_CAR_ACCELERATE" => "Accelerate",
-        "VEH_PUSHBIKE_PEDAL" | "VEH_PUSHBIKE_PEDAL_ALT" => "Pedal",
-        "INTERACT_LOCKON_POS" | "INTERACT_POS" => "Greet / friendly reply",
-        "INTERACT_LOCKON_NEG" | "INTERACT_NEG" => "Taunt / unfriendly reply",
-        "MELEE_ATTACK" => "Melee attack",
         _ => return None,
     })
 }
@@ -262,9 +241,9 @@ mod tests {
         assert_eq!(prettify_raw("VEH_PUSHBIKE_FRONT_BRAKE"), "Pushbike front brake");
         assert_eq!(prettify_raw("ID_2a6"), "Unnamed action 2A6");
         assert_eq!(prettify_raw("INPUT_MOVE_UD*-1"), "Move ud");
-        assert_eq!(prettify("VEH_PUSHBIKE_FRONT_BRAKE"), "Front brake");
-        assert!(!prettify("INPUT_MOVE_UD*-1").contains(" ud"), "{}", prettify("MOVE_UD"));
-        assert!(!prettify("ID_2A6").starts_with("Unnamed action"));
+        assert_eq!(prettify("VEH_PUSHBIKE_FRONT_BRAKE"), "Pushbike front brake");
+        assert_eq!(prettify("INPUT_MOVE_UD*-1"), "Move up / down");
+        assert_eq!(prettify("ID_2A6"), "Unnamed 2A6");
         assert_eq!(class_of_word("VEH_FLY_YAW_LEFT"), Some("air"));
         assert_eq!(class_of_word("JUMP"), None);
         assert_eq!(control_of_word("dive").map(|c| c.id), Some("crouch"));

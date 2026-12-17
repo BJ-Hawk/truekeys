@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(m.option("pressure_key"), Some("Mouse4"));
         assert_eq!(key_function(&a.doc, "foot", "Mouse3").as_deref(), Some("Ping"));
         assert_eq!(key_function(&a.doc, "heli", "W").as_deref(), Some("Aircraft pitch down"));
-        assert_eq!(key_function(&a.doc, "heli", "J").as_deref(), Some("Vertical flight mode"));
+        assert_eq!(key_function(&a.doc, "heli", "J").as_deref(), Some("Fly vertical flight mode"));
         assert_eq!(key_function(&a.doc, "motorbike", "LShift").as_deref(), Some("Lean forward (stick up)"));
         // no syntax problems, and no new pad: lines beyond the file's own lean
         assert!(warnings(&m).iter().all(|w| w.kind != WarnKind::Syntax));

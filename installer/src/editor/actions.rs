@@ -1,7 +1,8 @@
 //! Every game action the app can offer: the game's action table (data/actions.tsv: index, hash,
-//! INPUT_ name, blank when unknown) with a readable label, a category, where it works and what it
-//! does (installer/src/editor/actions.tsv, written from truekeys.ini's notes, the repo's research
-//! and the same-named GTA V / RDR2 controls).
+//! INPUT_ name, blank when unknown) and installer/src/editor/actions.tsv, which
+//! tools/action_catalogue.py builds from it. A label is the game's name in plain words, nothing
+//! added; a description is there only when truekeys itself uses the action (its default
+//! truekeys.ini or its research), and `control` says whether the game has a control for it.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -22,8 +23,19 @@ pub struct ActionInfo {
     pub purpose: String,
     /// The game's table has a name for it.
     pub named: bool,
-    /// The purpose is only a guess from the name (not from the repo or a known control).
-    pub guess: bool,
+    /// Whether the console control set has a control for it (from a static export of the game).
+    pub control: GameControl,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameControl {
+    /// A control with a controller button.
+    Mapped,
+    /// A control with no default button (truekeys can still give it a key).
+    Unmapped,
+    /// No control in this build: a key bound to it does nothing.
+    None,
+    Unknown,
 }
 
 static TABLE: &str = include_str!("../../../data/actions.tsv");
@@ -45,14 +57,20 @@ fn category(s: &str) -> Category {
 pub fn all() -> &'static [ActionInfo] {
     static ALL: OnceLock<Vec<ActionInfo>> = OnceLock::new();
     ALL.get_or_init(|| {
-        // index	name	label	category	context	purpose	source
+        // index	name	label	category	context	purpose	source	control
         // By table index: a row written as ID_<hex> still belongs to the action once it has a name.
-        let mut labels: BTreeMap<u16, (String, Category, String, String, bool)> = BTreeMap::new();
+        let mut labels: BTreeMap<u16, (String, Category, String, String, GameControl)> = BTreeMap::new();
         for line in LABELS.lines().skip(1) {
             let f: Vec<&str> = line.split('\t').collect();
             let Some(index) = f.first().and_then(|i| u16::from_str_radix(i.trim_start_matches("0x"), 16).ok()) else { continue };
             if f.len() >= 6 && !f[1].is_empty() {
-                labels.insert(index, (f[2].to_string(), category(f[3]), f[4].to_string(), f[5].to_string(), f.get(6).is_some_and(|s| s.trim() == "guess")));
+                let control = match f.get(7).map(|s| s.trim()) {
+                    Some("mapped") => GameControl::Mapped,
+                    Some("unmapped") => GameControl::Unmapped,
+                    Some("none") => GameControl::None,
+                    _ => GameControl::Unknown,
+                };
+                labels.insert(index, (f[2].to_string(), category(f[3]), f[4].to_string(), f[5].to_string(), control));
             }
         }
         let mut out = Vec::new();
@@ -65,8 +83,8 @@ pub fn all() -> &'static [ActionInfo] {
             if !named && known.is_none() {
                 continue;
             }
-            let (label, cat, context, purpose, guess) = known.unwrap_or_else(|| (prettify_raw(&name), Category::Other, "any".into(), String::new(), true));
-            out.push(ActionInfo { index, name, label, cat, context, purpose, named, guess });
+            let (label, cat, context, purpose, control) = known.unwrap_or_else(|| (prettify_raw(&name), Category::Other, "any".into(), String::new(), GameControl::Unknown));
+            out.push(ActionInfo { index, name, label, cat, context, purpose, named, control });
         }
         out
     })
@@ -89,7 +107,7 @@ pub fn find(name: &str) -> Option<&'static ActionInfo> {
 
 /// The readable label of an action word (`ATTACK`, `ID_2A6`), when the catalogue knows it.
 pub fn label_of(name: &str) -> Option<&'static str> {
-    find(name).filter(|a| a.named || !a.purpose.is_empty() || !a.label.starts_with("Unnamed")).map(|a| a.label.as_str())
+    find(name).map(|a| a.label.as_str())
 }
 
 /// Actions matching `query` (label, name or purpose; every word must match), the ones that work
@@ -104,7 +122,7 @@ pub fn search(query: &str, contexts: &[&str]) -> Vec<&'static ActionInfo> {
         })
         .map(|a| {
             let here = contexts.iter().any(|c| a.context.split([',', ' ', '/']).any(|x| x == *c)) || a.context == "any";
-            (if here { 0 } else { 1 } + if a.named { 0 } else { 2 }, a)
+            (if here { 0 } else { 1 } + if a.named { 0 } else { 2 } + if a.control == GameControl::None { 4 } else { 0 }, a)
         })
         .collect();
     hits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.label.cmp(&b.1.label)));
@@ -121,12 +139,21 @@ mod tests {
         assert_eq!(find("INPUT_JUMP").unwrap().name, "JUMP");
         assert_eq!(find("jump").unwrap().index, find("JUMP").unwrap().index);
         assert!(find("NOT_AN_ACTION").is_none());
-        // Every named action and the unnamed ones the default uses have a label of their own.
-        assert!(all().iter().filter(|a| a.named).all(|a| !a.purpose.is_empty()));
         assert_eq!(find("ID_132").unwrap().name, "VEH_ARTICULATED_ARM_MOVE_UD");
-        for w in ["ID_34B", "ID_132", "ID_2A6", "ID_290"] {
-            assert!(find(w).is_some_and(|a| !a.label.starts_with("Unnamed action")), "{w}");
+        // A label is the name in plain words: no invented names.
+        assert_eq!(find("PICKUP").unwrap().label, "Pickup");
+        assert_eq!(find("VEH_CAR_ACCELERATE").unwrap().label, "Car accelerate");
+        assert_eq!(find("LOOK_UP_ONLY").unwrap().label, "Look up");
+        assert_eq!(find("ID_34B").unwrap().label, "Unnamed 34B");
+        for a in all().iter().filter(|a| a.named) {
+            let plain: String = a.label.to_ascii_lowercase().chars().filter(char::is_ascii_alphanumeric).collect();
+            let last = a.name.split('_').skip(1).filter(|w| *w != "ONLY" && w.len() > 2).last().unwrap_or("").to_ascii_lowercase();
+            assert!(last.is_empty() || plain.contains(&last) || matches!(last.as_str(), "alternate" | "prev" | "rup" | "rdown" | "rleft" | "rright" | "cam" | "dpad" | "poi" | "cyclemarkerleft" | "cyclemarkerright" | "toggletime"), "{} -> {}", a.name, a.label);
         }
+        // Descriptions only where truekeys uses the action; no default keys in them.
+        assert!(all().iter().all(|a| !a.purpose.contains("LShift") && !a.purpose.contains("native F")), "a description names a default key");
+        assert_eq!(find("SELECT_WEAPON_SHOTGUN").unwrap().control, GameControl::None);
+        assert_eq!(find("JUMP").unwrap().control, GameControl::Mapped);
         let s = search("accelerate", &["vehicle"]);
         assert!(s.iter().any(|a| a.name == "VEH_ACCELERATE"), "{:?}", s.iter().map(|a| &a.name).collect::<Vec<_>>());
     }

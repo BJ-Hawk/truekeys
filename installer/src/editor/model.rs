@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::doc::{Doc, Info, Parent};
 use super::keys::{canon_key, is_internal_key, key_label};
-use super::labels::{class_of_word, control_by_id, control_of_word, group_label, prettify, section_action_label, Category, CONTROLS};
+use super::labels::{class_of_word, control_by_id, control_of_word, group_label, prettify, Category, CONTROLS};
 
 /// A player state the editor shows.
 #[derive(Debug)]
@@ -562,7 +562,7 @@ pub fn describe_section(model: &Model, words: &[String], state: Option<&State>) 
     // layers
     if let Some(layer) = words.iter().find_map(|w| strip_timing(w).strip_prefix("layer:")) {
         let label = match layer.to_ascii_lowercase().as_str() {
-            "radio" => "Vehicle / radio menu".to_string(),
+            "radio" => "Radio menu".to_string(),
             "talk" => "Talk to the person (hold)".to_string(),
             "radio_tabs" => "Radio rail (hold)".to_string(),
             "radio_episodes" => "Radio episodes".to_string(),
@@ -582,17 +582,19 @@ pub fn describe_section(model: &Model, words: &[String], state: Option<&State>) 
                 // A hidden key (F13-F24) is only a slot: say what it does, whatever kind it is.
                 def = native_control_on(model, t, &["foot", "vehicle", "boat", "air", "bicycle", "menu", "wheel", "parachute", "lockpick"]);
             }
-            let label = match (def, is_internal_key(t)) {
-                (Some(d), true) => d.label.to_string(),
-                (Some(d), false) => format!("Acts as {} ({})", key_label(t), d.label),
-                (None, true) => model
+            let first_action = || {
+                model
                     .native
                     .iter()
-                    .find(|n| n.key == *t && !n.generated)
-                    .and_then(|n| n.words.iter().find_map(|w| action_of(w)))
+                    .filter(|n| n.key == *t)
+                    .find_map(|n| n.words.iter().find_map(|w| action_of(w)))
                     // A hidden key with no [native] line holds a layer: the line's own actions say more.
                     .or_else(|| words.iter().find_map(|w| action_of(w)))
-                    .map_or_else(|| format!("Acts as {}", key_label(t)), |a| super::labels::prettify(&a)),
+            };
+            let label = match (def, is_internal_key(t)) {
+                (Some(d), true) => d.label(),
+                (Some(d), false) => format!("Acts as {} ({})", key_label(t), d.label()),
+                (None, true) => first_action().map_or_else(|| format!("Acts as {}", key_label(t)), |a| prettify(&a)),
                 (None, false) => format!("Acts as {}", key_label(t)),
             };
             if let (Some(d), Category::Other) = (def, cat) {
@@ -630,18 +632,148 @@ pub fn describe_section(model: &Model, words: &[String], state: Option<&State>) 
         .cloned();
     let Some(act) = act else { return ("Binding".into(), Category::Other) };
     let cat = category_of_word(&act);
-    if let Some(d) = control_of_word(&act) {
-        return (d.label.into(), d.cat);
+    let cat = control_of_word(&act).map_or(cat, |d| d.cat);
+    (prettify(&act), cat)
+}
+
+/// The game actions behind one part of a binding, and how the key reaches them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Bound {
+    /// How: "" (on the key itself), "Short press", "Hold", "Tap 0-650 ms", ... plus the hidden key
+    /// or the group it goes through.
+    pub how: String,
+    /// Action names (as the catalogue spells them), in file order.
+    pub actions: Vec<String>,
+    /// A hidden key's other actions (the controller button's generated block).
+    pub also: Vec<String>,
+    /// What a non-action word does (a layer, a weapon step, a stick): truekeys' own words.
+    pub notes: Vec<String>,
+}
+
+/// "short(0-80):key:F21" -> "short press (0-80 ms)".
+fn timing_of(word: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut w = word;
+    loop {
+        let (name, rest) = if let Some(r) = w.strip_prefix("toggle:") {
+            ("toggle".to_string(), r)
+        } else if let Some(r) = w.strip_prefix("tap:") {
+            ("tap".to_string(), r)
+        } else if let Some(r) = w.strip_prefix("short:") {
+            ("short press".to_string(), r)
+        } else if let Some(r) = w.strip_prefix("hold:") {
+            ("hold".to_string(), r)
+        } else if let Some((kind, r)) = w.strip_prefix("tap(").map(|r| ("tap", r)).or_else(|| w.strip_prefix("short(").map(|r| ("short press", r))) {
+            match r.split_once("):") {
+                Some((ms, rest)) => (format!("{kind} ({ms} ms)"), rest),
+                None => break,
+            }
+        } else {
+            break;
+        };
+        parts.push(name);
+        w = rest;
     }
-    if let Some(l) = section_action_label(&act) {
-        return (l.into(), cat);
+    parts.join(", ")
+}
+
+fn note_of(word: &str) -> Option<String> {
+    let w = strip_timing(word);
+    if let Some(l) = w.strip_prefix("layer:") {
+        return Some(format!("truekeys layer [{l}] in front"));
     }
-    let l = match act.as_str() {
-        "LOCKPICK_LEFT_UD" => "Lockpick stick (up / down)".to_string(),
-        "LOCKPICK_LEFT_LR" => "Lockpick stick (left / right)".to_string(),
-        _ => prettify(&act),
+    if let Some(p) = w.strip_prefix("weapon:") {
+        return Some(match p {
+            "next" => "truekeys: next weapon".to_string(),
+            "prev" => "truekeys: previous weapon".to_string(),
+            n => format!("truekeys: weapon slot {n}"),
+        });
+    }
+    if let Some(p) = w.strip_prefix("pad:") {
+        return Some(format!("Controller input {p}"));
+    }
+    if let Some(l) = w.strip_prefix("level:") {
+        return Some(format!("truekeys: pressure level {l}"));
+    }
+    None
+}
+
+/// Every game action `c` sends, grouped by how the key reaches it: through a hidden key's [native]
+/// line, a `@group`, or directly; timing prefixes say when.
+pub fn bound_actions(model: &Model, c: &Control) -> Vec<Bound> {
+    // (when, via, actions, also, notes)
+    type Part = (String, String, Vec<String>, Vec<String>, Vec<String>);
+    let mut parts: Vec<Part> = Vec::new();
+    let mut push = |when: String, via: String, actions: Vec<String>, also: Vec<String>, notes: Vec<String>| {
+        match parts.iter_mut().find(|p| p.0 == when && p.1 == via) {
+            Some(p) => {
+                for a in actions {
+                    if !p.2.contains(&a) {
+                        p.2.push(a);
+                    }
+                }
+                for a in also {
+                    if !p.3.contains(&a) && !p.2.contains(&a) {
+                        p.3.push(a);
+                    }
+                }
+                p.4.extend(notes);
+            }
+            None => parts.push((when, via, actions, also, notes)),
+        }
     };
-    (l, cat)
+    if c.src == Src::Native {
+        push(String::new(), String::new(), c.words.iter().filter_map(|w| action_of(w)).collect(), Vec::new(), Vec::new());
+    } else {
+        for w in &c.words {
+            let when = timing_of(w);
+            let bare = strip_timing(w);
+            if let Some(k) = alias_target(w) {
+                let lines: Vec<&NativeBind> = model.native.iter().filter(|n| n.key == k).collect();
+                let main: Vec<String> = lines.iter().filter(|n| !n.generated).flat_map(|n| n.words.iter().filter_map(|w| action_of(w))).collect();
+                let also: Vec<String> = lines.iter().filter(|n| n.generated).flat_map(|n| n.words.iter().filter_map(|w| action_of(w))).collect();
+                let via = if is_internal_key(&k) { format!("hidden key {}", key_label(&k)) } else { format!("acts as {}", key_label(&k)) };
+                let notes = if !main.is_empty() || !also.is_empty() {
+                    Vec::new()
+                } else if k == "F15" {
+                    // crates/controls/src/lib.rs: the D-pad-left-only hidden mappings go to F15.
+                    vec!["The game's own D-pad left mappings that have no action name (the radio menu). truekeys puts them on F15.".to_string()]
+                } else {
+                    vec![format!("{} has no [native] line", key_label(&k))]
+                };
+                push(when, via, main, also, notes);
+            } else if let Some(g) = bare.strip_prefix('@') {
+                let acts: Vec<String> = model.expand_words(&[bare.to_string()]).iter().filter_map(|w| action_of(w)).collect();
+                let via = group_label(bare).map_or_else(|| format!("group @{g}"), |(l, _)| format!("group @{} ({l})", g.to_ascii_uppercase()));
+                push(when, via, acts, Vec::new(), Vec::new());
+            } else if let Some(a) = action_of(w) {
+                push(when, String::new(), vec![a], Vec::new(), Vec::new());
+            } else if let Some(n) = note_of(w) {
+                push(when, String::new(), Vec::new(), Vec::new(), vec![n]);
+            }
+        }
+    }
+    // The same actions by two timings ("short press" and "hold" of one hidden key): one entry.
+    let mut out: Vec<(Vec<String>, String, Bound)> = Vec::new();
+    for (when, via, actions, also, notes) in parts {
+        match out.iter_mut().find(|(_, v, b)| *v == via && b.actions == actions && b.also == also && b.notes == notes) {
+            Some((whens, _, _)) => whens.push(when),
+            None => out.push((vec![when], via, Bound { how: String::new(), actions, also, notes })),
+        }
+    }
+    out.into_iter()
+        .map(|(whens, via, mut b)| {
+            let when = whens.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" or ");
+            b.how = match (when.is_empty(), via.is_empty()) {
+                (true, _) => via,
+                (false, true) => when,
+                (false, false) => format!("{when} · {via}"),
+            };
+            let mut ch = b.how.chars();
+            b.how = ch.next().map(|f| f.to_uppercase().chain(ch).collect()).unwrap_or_default();
+            b
+        })
+        .collect()
 }
 
 /// What every key does in `state`.
@@ -660,7 +792,7 @@ pub fn state_view(model: &Model, state: &'static State) -> View {
             let first = action_of(&words[0]).unwrap_or_default();
             slot.controls.push(Control {
                 id,
-                label: def.map_or_else(|| prettify(&first), |d| d.label.to_string()),
+                label: def.map_or_else(|| prettify(&first), |d| d.label()),
                 cat: def.map_or_else(|| category_of_word(&first), |d| d.cat),
                 src: Src::Native,
                 words,
@@ -840,7 +972,7 @@ pub fn missing_requirements(model: &Model) -> Vec<Missing> {
         let v = view(state(req).unwrap().id);
         let id = format!("n:{}", c.id);
         if !has(&v, &|x| x.id == id) {
-            out.push(Missing { id: c.id.into(), label: c.label.into(), state: v.state.id });
+            out.push(Missing { id: c.id.into(), label: c.label(), state: v.state.id });
         }
     }
     let foot = view("foot");
@@ -938,24 +1070,32 @@ mod tests {
         let label = |v: &View, k: &str| primary(&v.keys[k]).map(|c| c.label.clone()).unwrap();
         assert_eq!(label(&foot, "Space"), "Jump");
         assert_eq!(label(&foot, "W"), "Move forward");
-        assert_eq!(label(&foot, "E"), "Pick up a weapon / Interact / talk / loot");
-        assert_eq!(label(&foot, "CapsLock"), "Focus mode");
-        assert_eq!(label(&foot, "V"), "Camera view");
+        assert_eq!(label(&foot, "E"), "Pickup / Context");
+        assert_eq!(label(&foot, "CapsLock"), "Special ability");
+        assert_eq!(label(&foot, "V"), "Next camera");
         assert_eq!(label(&foot, "1"), "Weapon slot 1");
-        assert_eq!(label(&foot, "Tab"), "Weapon wheel (hold)");
+        assert_eq!(label(&foot, "Tab"), "Open wheel menu");
         let aim = state_view(&m, state("aim").unwrap());
         assert_eq!(label(&aim, "X"), "Switch shoulder");
-        assert_eq!(label(&aim, "V"), "Aim down the sight");
+        assert_eq!(label(&aim, "V"), "Accurate aim");
         let car = state_view(&m, state("car").unwrap());
         assert_eq!(label(&car, "A"), "Steer left");
-        assert_eq!(label(&car, "Q"), "Vehicle / radio menu");
-        assert_eq!(label(&car, "G"), "Horn");
+        assert_eq!(label(&car, "Q"), "Radio menu");
+        assert_eq!(label(&car, "G"), "Vehicle horn");
         let radio = state_view(&m, state("radio").unwrap());
         assert_eq!(label(&radio, "Mouse2"), "Radio rail (hold)");
         let menu = state_view(&m, state("menu").unwrap());
-        assert_eq!(label(&menu, "Space"), "Accept");
+        assert_eq!(label(&menu, "Space"), "Menu accept");
         // the F-keys the plug-in uses itself are internal, never on the board
-        assert!(foot.keys.get("F22").is_some_and(|s| s.controls.iter().any(|c| c.label == "Interact / talk / loot")));
+        assert!(foot.keys.get("F22").is_some_and(|s| s.controls.iter().any(|c| c.label == "Context")));
+        // what E really sends: F21's action on a short press, F22's on a short press and a hold
+        let e = foot.keys["E"].controls.iter().find(|c| c.src == Src::Section).unwrap();
+        let b = bound_actions(&m, e);
+        assert_eq!(b[0].how, "Short press (0-80 ms) · hidden key F21");
+        assert_eq!(b[0].actions, ["PICKUP"]);
+        assert_eq!(b[1].how, "Short press (115-195 ms) or hold · hidden key F22");
+        assert!(b[1].actions.contains(&"LOOT".to_string()) && !b[1].also.is_empty());
+        assert_eq!(b.len(), 2);
     }
 
     #[test]

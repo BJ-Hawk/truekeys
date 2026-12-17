@@ -780,7 +780,10 @@ impl BindingsTab {
                 }
             }
             if let Some((text, color)) = label {
-                let g = fitted(ui, text, 11.0, color.gamma_multiply(dim), wrap_w, 2);
+                // As many rows as the keycap has room for (up to three).
+                let room = rect.bottom() - (rect.top() + pad + 14.0) - 3.0;
+                let rows = ((room / 13.5).floor() as usize).clamp(1, 3);
+                let g = fitted(ui, text, 11.0, color.gamma_multiply(dim), wrap_w, rows);
                 p.galley(Pos2::new(text_x, rect.top() + pad + 14.0), g, color);
             }
         }
@@ -943,13 +946,23 @@ impl BindingsTab {
             ui.label(theme::muted("This key does nothing here. Add an action to give it one."));
             return;
         }
+        let model = ed.model.clone();
         for c in visible {
             egui::Frame::new().fill(theme::RAISED).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                // Where the line is and what it is, with its buttons; the file's words on hover.
                 ui.horizontal(|ui| {
-                    let (r, p) = ui.allocate_painter(egui::vec2(4.0, 22.0), Sense::hover());
+                    let (r, p) = ui.allocate_painter(egui::vec2(4.0, 18.0), Sense::hover());
                     p.rect_filled(r.rect, CornerRadius::same(2), cat_color(c.cat));
-                    ui.label(RichText::new(&c.label).size(15.0).color(if c.blocked { theme::MUTED } else { theme::TEXT }));
+                    let place = match (&c.src, &c.section) {
+                        (Src::Native, _) => "[native]".to_string(),
+                        (_, Some(s)) => format!("[{s}]"),
+                        _ => String::new(),
+                    };
+                    let head = ui.label(RichText::new(place).monospace().size(12.0).color(theme::MUTED));
+                    if !c.words.is_empty() {
+                        head.on_hover_text(RichText::new(format!("{} = {}", key, c.words.join(" "))).monospace());
+                    }
                     for tag in tags(c) {
                         ui.label(RichText::new(tag).size(11.5).color(theme::FAINT));
                     }
@@ -967,17 +980,31 @@ impl BindingsTab {
                         }
                     });
                 });
-                // What it does (from the action catalogue), with the file's own words on hover.
-                let purpose = c.words.iter().filter_map(|w| model::action_of(w)).find_map(|a| actions::find(&a).filter(|i| !i.purpose.is_empty()).map(|i| if i.guess { format!("{} (from its name; not confirmed)", i.purpose) } else { i.purpose.clone() }));
-                if !c.words.is_empty() {
-                    let words = RichText::new(c.words.join(" ")).monospace().size(11.5).color(theme::FAINT);
-                    match purpose {
-                        Some(p) => {
-                            ui.label(RichText::new(p).color(theme::MUTED).size(12.5)).on_hover_text(words);
-                        }
-                        None => {
-                            ui.label(words);
-                        }
+                if c.blocked {
+                    ui.label(theme::muted("Nothing: this line stops the parent sections from answering."));
+                    return;
+                }
+                // The game actions it sends, named as the action picker names them.
+                ui.spacing_mut().item_spacing.y = 1.0;
+                for b in model::bound_actions(&model, c) {
+                    ui.add_space(4.0);
+                    if !b.how.is_empty() {
+                        ui.label(RichText::new(&b.how).size(12.0).color(theme::FAINT));
+                    }
+                    for a in &b.actions {
+                        action_line(ui, a);
+                    }
+                    for n in &b.notes {
+                        ui.label(RichText::new(n).size(13.0).color(theme::MUTED));
+                    }
+                    if !b.also.is_empty() {
+                        egui::CollapsingHeader::new(RichText::new(format!("{} more on this key: the controller button's other actions", b.also.len())).size(12.0).color(theme::FAINT))
+                            .id_salt((c.id.as_str(), b.how.as_str()))
+                            .show(ui, |ui| {
+                                for a in &b.also {
+                                    action_line(ui, a);
+                                }
+                            });
                     }
                 }
             });
@@ -1136,13 +1163,13 @@ impl BindingsTab {
                 ui.selectable_value(&mut pk.to, AddTo::Section, "This state, live").on_hover_text(format!("Goes in [{}]: works at once, also while the game runs.", state.sections[0]));
                 ui.selectable_value(&mut pk.to, AddTo::Native, "Native key").on_hover_text("The game's own binding: its prompts show this key. Applies when the game starts; each action has one native key.");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.checkbox(&mut pk.unnamed, RichText::new("Unnamed actions too").color(theme::MUTED).size(12.0));
+                    ui.checkbox(&mut pk.unnamed, RichText::new("Show unnamed and unusable actions").color(theme::MUTED).size(12.0));
                 });
             });
             ui.add_space(6.0);
             let mut contexts: Vec<&str> = state.classes.to_vec();
             contexts.extend(["any", state.id]);
-            let hits: Vec<_> = actions::search(&pk.query, &contexts).into_iter().filter(|a| pk.unnamed || a.named).take(150).collect();
+            let hits: Vec<_> = actions::search(&pk.query, &contexts).into_iter().filter(|a| pk.unnamed || (a.named && a.control != actions::GameControl::None)).take(150).collect();
             egui::ScrollArea::vertical().max_height(400.0).auto_shrink([false, false]).show(ui, |ui| {
                 if hits.is_empty() {
                     ui.label(theme::muted("No action matches."));
@@ -1161,13 +1188,11 @@ impl BindingsTab {
                                 ui.label(RichText::new(&a.name).monospace().size(11.5).color(theme::FAINT));
                             });
                         });
+                        if a.control == actions::GameControl::None {
+                            ui.label(RichText::new("No control in this game: a key bound to it does nothing.").color(theme::WARN).size(12.0));
+                        }
                         if !a.purpose.is_empty() {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(&a.purpose).color(theme::MUTED).size(12.5));
-                                if a.guess {
-                                    ui.label(RichText::new("from its name; not confirmed").color(theme::FAINT).size(11.5).italics());
-                                }
-                            });
+                            ui.label(RichText::new(&a.purpose).color(theme::MUTED).size(12.5));
                         }
                     });
                     let r = ui.interact(resp.response.rect, ui.id().with(("pick", a.index)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1267,6 +1292,23 @@ const OPTION_ROWS: &[(&str, &str, &str, &str)] = &[
     ("options", "aim_key", "Aim key", "Held on foot: the [aim] keys."),
 ];
 
+/// One game action: the catalogue's label, its name, and what truekeys knows of it on hover.
+fn action_line(ui: &mut egui::Ui, name: &str) {
+    let info = actions::find(name);
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        let label = info.map_or_else(|| crate::editor::labels::prettify(name), |i| i.label.clone());
+        let r = ui.label(RichText::new(label).size(14.0).color(theme::TEXT));
+        ui.label(RichText::new(info.map_or(name, |i| i.name.as_str())).monospace().size(11.5).color(theme::FAINT));
+        if info.is_some_and(|i| i.control == actions::GameControl::None) {
+            ui.label(RichText::new("no control in this game: does nothing").size(11.5).color(theme::WARN));
+        }
+        if let Some(p) = info.map(|i| i.purpose.as_str()).filter(|p| !p.is_empty()) {
+            r.on_hover_text(p);
+        }
+    });
+}
+
 fn tags(c: &Control) -> Vec<String> {
     let mut t = Vec::new();
     match c.src {
@@ -1310,9 +1352,17 @@ fn one_line(ui: &egui::Ui, text: String, size: f32, color: Color32, width: f32, 
 }
 
 /// A label short enough for a keycap: the first of "a / b / c", without "(…)", "Weapon slot 3"
-/// as "Slot 3", "Acts as C (…)" as "As C". The drawer and the hover show the whole label.
+/// as "Slot 3", "Acts as C (…)" as "As C", and without the leading context word of the game's name
+/// ("Vehicle horn" as "Horn": the state says it). The drawer and the hover show the whole label.
 fn cap_label(label: &str) -> String {
     let mut s = label.to_string();
+    for p in ["Vehicle ", "Game menu ", "Menu ", "Minigame ", "Wheel "] {
+        if let Some(r) = s.strip_prefix(p).filter(|r| !r.is_empty()) {
+            let mut ch = r.chars();
+            s = ch.next().map(|f| f.to_uppercase().chain(ch).collect()).unwrap_or_default();
+            break;
+        }
+    }
     if let Some(i) = s.find(" (") {
         s.truncate(i);
     }
@@ -1328,15 +1378,16 @@ fn cap_label(label: &str) -> String {
     s
 }
 
-/// Like [`one_line`], but a word wider than `width` makes the text smaller (down to 9 px)
-/// instead of breaking the word.
+/// Like [`one_line`], but a word wider than `width` makes the text smaller
+/// instead of breaking the word (down to 7 px).
 fn fitted(ui: &egui::Ui, text: String, size: f32, color: Color32, width: f32, rows: usize) -> std::sync::Arc<egui::Galley> {
-    let widest = text
-        .split_whitespace()
-        .map(|w| ui.fonts(|f| f.layout_no_wrap(w.to_string(), egui::FontId::proportional(size), color).size().x))
-        .fold(0.0_f32, f32::max);
-    let size = if widest > width { (size * width / widest).max(8.0) } else { size };
-    one_line(ui, text, size, color, width, rows)
+    // Each size measured (glyphs snap to pixels, so widths don't scale evenly at small sizes).
+    let widest = |sz: f32| text.split_whitespace().map(|w| ui.fonts(|f| f.layout_no_wrap(w.to_string(), egui::FontId::proportional(sz), color).size().x)).fold(0.0_f32, f32::max);
+    let mut sz = size;
+    while sz > 7.0 && widest(sz) > width - 1.0 {
+        sz -= 0.5;
+    }
+    one_line(ui, text, sz, color, width, rows)
 }
 
 /// A sidebar item: text, a count of issues, a filled background when selected.
