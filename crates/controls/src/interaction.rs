@@ -5,10 +5,16 @@ use crate::config::{Config, Target, What};
 use alloc::{string::String, vec::Vec};
 use truekeys_host::lock::Lock;
 
-// The mouse layer has its own bin/throw prompts. For foot bindings use
+// The mouse layer has its own interaction prompts. For foot bindings use
 // every native action sharing the configured melee key, including actions
 // known only by index. No icon number, physical key or English text lookup.
-const MOUSE_HINTS: [&str; 4] = ["CONTEXT_RT", "SCRIPT_RT", "ID_2B1", "ATTACK"];
+const MOUSE_HINTS: [&str; 5] = [
+    "CONTEXT_RT",
+    "SCRIPT_RT",
+    "ID_2B1",
+    "ATTACK",
+    "TOGGLE_HAND_HOLD",
+];
 const FRESH_MS: u64 = 120;
 
 struct Hint {
@@ -430,6 +436,8 @@ mod tests {
             "~INPUTHC_0x0d1cac3e~",
             "INPUTHC_0x07ce1e61|0",
             "INPUT_SCRIPT_RT",
+            "INPUT_TOGGLE_HAND_HOLD",
+            "~INPUTHC_0x462cdb2c~",
         ] {
             let hints = configured(&cfg);
             let mut presses = Presses::default();
@@ -468,6 +476,32 @@ mod tests {
             );
             assert!(alias(presses.lookup(&cfg, &chain, click).unwrap(), "F23"));
         }
+    }
+
+    #[test]
+    fn hand_hold_tap_on_a_remapped_button_never_punches_on_release() {
+        let (cfg, notes) = Config::parse(
+            "[native]\nF18 = MELEE_ATTACK\nMouse4 = TOGGLE_HAND_HOLD\n[melee : -]\nMouse4 = key:F18\n",
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        let chain = cfg.with_layer(cfg.chain("foot", false), "melee");
+        let side = key_code("Mouse4").unwrap();
+        let hints = configured(&cfg);
+        let mut keys = Presses::default();
+        let token = "INPUT_TOGGLE_HAND_HOLD";
+        assert!(hints.watches(token));
+        hints.observe(token, 100);
+        assert_eq!(
+            keys.press(&cfg, &chain, &hints, side, 105).as_deref(),
+            Some("TOGGLE_HAND_HOLD")
+        );
+        assert!(keys.lookup(&cfg, &chain, side).unwrap().is_empty());
+        hints.clear();
+        assert_eq!(
+            keys.finish_frame(&cfg, Some(&chain), &hints, &[], 150),
+            None
+        );
+        assert!(alias(keys.lookup(&cfg, &chain, side).unwrap(), "F18"));
     }
 
     #[test]
